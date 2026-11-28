@@ -11,6 +11,12 @@ runs on a private server that only the tailnet can reach.
   the share count per symbol with BUY and SELL activities, books forward stock
   splits and imports dividends. It runs as a dry run until it is told to
   write. See the header of `simplefin-sync.service.ts` for the details.
+- **Market tools for Claude** (`apps/api/src/app/pat/market`): three
+  read-only tools of the model context protocol, `lookup-ticker`,
+  `get-ticker-profile` and `get-ticker-history`, for any ticker, held or not:
+  sectors, countries and top holdings of a fund, and price history with
+  return, volatility, drawdown and dividends. They read public market data
+  through Ghostfolio's data providers and store nothing.
 - **Image build** (`.github/workflows/pat-docker-image.yml`): every push to
   `pat` publishes `ghcr.io/prob32/ghostfolio_psr:pat`. The server only pulls
   the image and never builds it.
