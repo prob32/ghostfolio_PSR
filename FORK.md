@@ -25,6 +25,10 @@ runs on a private server that only the tailnet can reach.
   are the import of `PatModule` in `app.module.ts` and the appended models in
   the schema, each marked `Fork (prob32/ghostfolio_PSR)`, so that merges stay
   small. A new feature of the fork goes into `PatModule`.
+- The routes of the fork are part of the route security snapshot
+  (`apps/api/src/app/__snapshots__/app.module.spec.ts.snap`). After a merge
+  of upstream, regenerate it with `--updateSnapshot` and check that every
+  route of the fork still needs `accessAdminControl`.
 
 ## Configuration of the SimpleFIN connector
 
