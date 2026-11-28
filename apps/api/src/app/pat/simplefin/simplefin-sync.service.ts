@@ -11,9 +11,10 @@
  *    one, books a forward stock split as a BUY at a unit price of 0, and
  *    imports dividends of held symbols.
  *
- * Only the accounts of the configured organizations are synced, so that the
- * bank and credit card accounts of the same SimpleFIN connection stay out of
- * the portfolio.
+ * Only the accounts of the configured organizations are synced, without the
+ * accounts whose name contains an excluded word, so that the bank, checking
+ * and credit card accounts of the same SimpleFIN connection stay out of the
+ * portfolio.
  *
  * In dry-run mode it fetches and classifies, but writes nothing to the
  * portfolio: it records what it would do as counts in PatSimplefinSyncRun.
@@ -33,7 +34,7 @@ import {
 } from '@ghostfolio/common/helper';
 import type { UserWithSettings } from '@ghostfolio/common/types';
 
-import { Injectable, Logger } from '@nestjs/common';
+import { Injectable, Logger, OnApplicationBootstrap } from '@nestjs/common';
 import { Cron } from '@nestjs/schedule';
 import { DataSource, Prisma, Type } from '@prisma/client';
 import { format, subDays } from 'date-fns';
@@ -72,7 +73,10 @@ const SPLIT_WINDOW_IN_DAYS = 30;
 /** SimpleFIN gives at most 90 days per request */
 const INITIAL_HISTORY_IN_DAYS = 89;
 
-export type SimplefinSyncTrigger = 'cron' | 'manual';
+/** Pause after the start, so that the application is fully up */
+const STARTUP_DELAY_IN_MILLISECONDS = 30_000;
+
+export type SimplefinSyncTrigger = 'cron' | 'manual' | 'startup';
 
 export interface SimplefinAccountSummary {
   activitiesImported: number;
@@ -96,13 +100,13 @@ export interface SimplefinAccountSummary {
 
 export interface SimplefinSyncSummary {
   accounts: SimplefinAccountSummary[];
-  /** Accounts of other organizations, which are not synced */
+  /** Accounts of other organizations or with an excluded name */
   accountsSkipped: number;
   bridgeErrors: number;
 }
 
 @Injectable()
-export class SimplefinSyncService {
+export class SimplefinSyncService implements OnApplicationBootstrap {
   private readonly logger = new Logger(SimplefinSyncService.name);
   private isRunning = false;
 
@@ -117,24 +121,26 @@ export class SimplefinSyncService {
     private readonly userService: UserService
   ) {}
 
+  public onApplicationBootstrap() {
+    const config = getSimplefinConfig();
+
+    if (!config.enabled || !config.syncOnStartup) {
+      return;
+    }
+
+    // The request budget keeps a container which restarts in a loop from
+    // using up the requests of SimpleFIN
+    setTimeout(() => {
+      void this.runConfiguredSync('startup');
+    }, STARTUP_DELAY_IN_MILLISECONDS);
+  }
+
   @Cron(getSimplefinConfig().cron, {
     name: SIMPLEFIN_CRON_JOB_NAME,
     timeZone: 'UTC'
   })
   public async runScheduledSync() {
-    const config = getSimplefinConfig();
-
-    if (!config.enabled) {
-      return;
-    }
-
-    try {
-      await this.sync({ dryRun: config.dryRun, trigger: 'cron' });
-    } catch (error) {
-      this.logger.error(
-        `Scheduled sync failed: ${(error as Error)?.message ?? error}`
-      );
-    }
+    await this.runConfiguredSync('cron');
   }
 
   public async getStatus() {
@@ -239,7 +245,7 @@ export class SimplefinSyncService {
       let hasProblems = summary.bridgeErrors > 0;
 
       for (const simplefinAccount of accountSet.accounts) {
-        if (!isAccountIncluded(simplefinAccount, config.organizations)) {
+        if (!isAccountIncluded(simplefinAccount, config)) {
           summary.accountsSkipped++;
           continue;
         }
@@ -281,6 +287,22 @@ export class SimplefinSyncService {
       });
     } finally {
       this.isRunning = false;
+    }
+  }
+
+  private async runConfiguredSync(trigger: SimplefinSyncTrigger) {
+    const config = getSimplefinConfig();
+
+    if (!config.enabled) {
+      return;
+    }
+
+    try {
+      await this.sync({ trigger, dryRun: config.dryRun });
+    } catch (error) {
+      this.logger.error(
+        `Sync (${trigger}) failed: ${(error as Error)?.message ?? error}`
+      );
     }
   }
 

@@ -13,14 +13,29 @@ import type {
 export const QUANTITY_TOLERANCE = 1e-6;
 
 /**
- * Whether an account belongs to one of the given organizations, matched
- * case-insensitively against the domain and the name of its organization.
- * An empty list includes every account.
+ * Whether an account is synced: it belongs to one of the given organizations,
+ * matched case-insensitively against the domain and the name of its
+ * organization (an empty list includes every organization), and its name
+ * contains none of the excluded words, for example the checking account of a
+ * brokerage, whose cash belongs to the budget and not to the portfolio.
  */
 export function isAccountIncluded(
-  { org }: Pick<SimplefinAccount, 'org'>,
-  organizations: string[]
+  { name, org }: Pick<SimplefinAccount, 'name' | 'org'>,
+  {
+    excludedAccountNames = [],
+    organizations
+  }: { excludedAccountNames?: string[]; organizations: string[] }
 ) {
+  const accountName = (name ?? '').toLowerCase();
+
+  const isExcluded = excludedAccountNames.some((excludedAccountName) => {
+    return accountName.includes(excludedAccountName.toLowerCase());
+  });
+
+  if (isExcluded) {
+    return false;
+  }
+
   if (organizations.length === 0) {
     return true;
   }
