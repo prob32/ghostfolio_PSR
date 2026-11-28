@@ -697,6 +697,14 @@ exports[`AppModule should keep the security of each route 1`] = `
     "interceptors": [],
     "permission": "readMarketDataOfMarkets",
   },
+  "GET /pat/simplefin/status": {
+    "guards": [
+      "AuthGuard('jwt')",
+      "HasPermissionGuard",
+    ],
+    "interceptors": [],
+    "permission": "accessAdminControl",
+  },
   "GET /platform": {
     "allowDuringImpersonation": true,
     "guards": [
@@ -1273,6 +1281,14 @@ exports[`AppModule should keep the security of each route 1`] = `
       "AuthGuard('jwt')",
     ],
     "interceptors": [],
+  },
+  "POST /pat/simplefin/sync": {
+    "guards": [
+      "AuthGuard('jwt')",
+      "HasPermissionGuard",
+    ],
+    "interceptors": [],
+    "permission": "accessAdminControl",
   },
   "POST /platform": {
     "allowDuringImpersonation": true,
