@@ -1,0 +1,57 @@
+# ghostfolio_PSR
+
+A personal fork of [Ghostfolio](https://github.com/ghostfolio/ghostfolio). It
+runs on a private server that only the tailnet can reach.
+
+## What the fork adds
+
+- **SimpleFIN connector** (`apps/api/src/app/pat/simplefin`): a daily,
+  read-only sync from [SimpleFIN Bridge](https://www.simplefin.org) into the
+  portfolio of one user. It sets the cash balance of each account, reconciles
+  the share count per symbol with BUY and SELL activities, books forward stock
+  splits and imports dividends. It runs as a dry run until it is told to
+  write. See the header of `simplefin-sync.service.ts` for the details.
+- **Image build** (`.github/workflows/pat-docker-image.yml`): every push to
+  `pat` publishes `ghcr.io/prob32/ghostfolio_psr:pat`. The server only pulls
+  the image and never builds it.
+
+## Keeping up with upstream
+
+- `main` mirrors upstream. `pat` is the fork's branch.
+- Every upstream release gets its own pull request that merges `main` into
+  `pat`, and is reviewed before it is deployed.
+- Fork code lives in its own folder (`apps/api/src/app/pat`) and its own
+  tables (`Pat*` in `prisma/schema.prisma`). The only edits to upstream files
+  are the import of `PatModule` in `app.module.ts` and the appended models in
+  the schema, each marked `Fork (prob32/ghostfolio_PSR)`, so that merges stay
+  small. A new feature of the fork goes into `PatModule`.
+- The routes of the fork are part of the route security snapshot
+  (`apps/api/src/app/__snapshots__/app.module.spec.ts.snap`). After a merge
+  of upstream, regenerate it with `--updateSnapshot` and check that every
+  route of the fork still needs `accessAdminControl`.
+
+## Configuration of the SimpleFIN connector
+
+| Variable                         | Default                             | Meaning                                                       |
+| -------------------------------- | ----------------------------------- | ------------------------------------------------------------- |
+| `SIMPLEFIN_ENABLED`              | `false`                             | Runs the daily sync                                           |
+| `SIMPLEFIN_DRY_RUN`              | `true`                              | Records what the sync would do and writes nothing             |
+| `SIMPLEFIN_USER_ID`              |                                     | Ghostfolio user who owns the synced accounts                  |
+| `SIMPLEFIN_ACCESS_URL_FILE`      | `/run/secrets/simplefin-access-url` | File with the access URL, which holds the credentials         |
+| `SIMPLEFIN_ORGANIZATIONS`        | `schwab`                            | Comma-separated organizations whose accounts are synced       |
+| `SIMPLEFIN_CRON`                 | `20 11 * * *`                       | Time of the daily sync (UTC)                                  |
+| `SIMPLEFIN_LOOKBACK_DAYS`        | `7`                                 | Days of transactions fetched before the previous sync         |
+| `SIMPLEFIN_MAX_REQUESTS_PER_DAY` | `6`                                 | Request budget, capped at the 24 a day which SimpleFIN allows |
+| `SIMPLEFIN_PLATFORM_NAME`        | `Charles Schwab`                    | Platform of the accounts which the connector creates          |
+| `SIMPLEFIN_PLATFORM_URL`         | `https://www.schwab.com`            | URL of that platform                                          |
+
+An admin can read the status at `GET /api/v1/pat/simplefin/status` and start a
+sync at `POST /api/v1/pat/simplefin/sync` (body `{ "dryRun": true }` by default).
+The status and the run summaries hold counts only, never amounts, names or
+account numbers.
+
+## Safety
+
+- The connector only issues `GET /accounts`, which cannot move money, and
+  never logs the access URL.
+- Nothing in the fork can place a trade.

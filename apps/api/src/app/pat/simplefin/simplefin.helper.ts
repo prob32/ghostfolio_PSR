@@ -1,0 +1,380 @@
+/**
+ * Fork (prob32/ghostfolio_PSR): pure helpers of the SimpleFIN connector. They
+ * hold no state and do no I/O, hence they are unit tested in isolation.
+ */
+import type {
+  ClassifiedTransaction,
+  HoldingAdjustment,
+  SimplefinAccount,
+  SimplefinHolding,
+  SimplefinTransaction
+} from './simplefin.interfaces';
+
+export const QUANTITY_TOLERANCE = 1e-6;
+
+/**
+ * Whether an account belongs to one of the given organizations, matched
+ * case-insensitively against the domain and the name of its organization.
+ * An empty list includes every account.
+ */
+export function isAccountIncluded(
+  { org }: Pick<SimplefinAccount, 'org'>,
+  organizations: string[]
+) {
+  if (organizations.length === 0) {
+    return true;
+  }
+
+  const text = [org?.domain, org?.name].filter(Boolean).join(' ').toLowerCase();
+
+  return organizations.some((organization) => {
+    return text.includes(organization.toLowerCase());
+  });
+}
+
+/**
+ * Splits a SimpleFIN access URL (https://user:password@host/path) into the
+ * base URL without credentials and the value of the Authorization header, so
+ * that the credentials never end up in a log line or an error message.
+ */
+export function parseAccessUrl(accessUrl: string) {
+  const url = new URL(accessUrl.trim());
+
+  if (url.protocol !== 'https:') {
+    throw new Error('The SimpleFIN access URL must use https');
+  }
+
+  const username = decodeURIComponent(url.username);
+  const password = decodeURIComponent(url.password);
+
+  if (!username || !password) {
+    throw new Error('The SimpleFIN access URL has no credentials');
+  }
+
+  const baseUrl = `${url.protocol}//${url.host}${url.pathname}`.replace(
+    /\/+$/,
+    ''
+  );
+
+  return {
+    authorization: `Basic ${Buffer.from(`${username}:${password}`).toString(
+      'base64'
+    )}`,
+    baseUrl
+  };
+}
+
+export function parseNumber(value?: number | string | null) {
+  if (value === undefined || value === null || value === '') {
+    return undefined;
+  }
+
+  const result =
+    typeof value === 'number' ? value : Number(value.replace(/[$,\s]/g, ''));
+
+  return Number.isFinite(result) ? result : undefined;
+}
+
+/**
+ * Converts a broker symbol into the notation of Yahoo Finance, for example
+ * BRK/B or BRK.B into BRK-B.
+ */
+export function normalizeSymbol(symbol?: string) {
+  const result = symbol?.trim().toUpperCase().replace(/[./]/g, '-');
+
+  return result || undefined;
+}
+
+const TRADE_PATTERN =
+  /([\d,]*\.?\d+)\s+(?:shares?\s+(?:of\s+)?)?([A-Z][A-Z0-9./-]{0,9})\s*@\s*\$?([\d,]*\.?\d+)/;
+
+const SYMBOL_IN_PARENTHESES_PATTERN = /\(([A-Z][A-Z0-9./-]{0,9})\)/;
+
+/**
+ * Classifies a transaction by the words of its description, memo and payee.
+ * The quantity, the symbol and the unit price are only given if the text
+ * states them unambiguously, otherwise the caller has to fall back to the
+ * holdings.
+ */
+export function classifyTransaction(
+  transaction: Pick<
+    SimplefinTransaction,
+    'amount' | 'description' | 'memo' | 'payee'
+  >
+): ClassifiedTransaction {
+  const text = [transaction.description, transaction.memo, transaction.payee]
+    .filter(Boolean)
+    .join(' ');
+
+  const amount = parseNumber(transaction.amount);
+  const isIncome = /dividend|\bdiv\b|cap(ital)? ?gain/i.test(text);
+
+  let type: ClassifiedTransaction['type'] = 'OTHER';
+
+  if (/\bsplit\b/i.test(text)) {
+    type = 'SPLIT';
+  } else if (/reinvest/i.test(text)) {
+    // A reinvested dividend comes as two transactions: the dividend credits
+    // the cash (positive amount) and the reinvestment buys shares with it
+    type = isIncome && amount > 0 ? 'DIVIDEND' : 'REINVEST';
+  } else if (isIncome) {
+    type = 'DIVIDEND';
+  } else if (/interest|\bint\b/i.test(text)) {
+    type = 'INTEREST';
+  } else if (/\b(bought|buy|purchased?)\b/i.test(text)) {
+    type = 'BUY';
+  } else if (/\b(sold|sell|sale)\b/i.test(text)) {
+    type = 'SELL';
+  } else if (/\bfee\b|commission/i.test(text)) {
+    type = 'FEE';
+  } else if (
+    /transfer|journal|moneylink|\bach\b|deposit|withdraw|wire/i.test(text)
+  ) {
+    type = 'TRANSFER';
+  }
+
+  const tradeMatch = TRADE_PATTERN.exec(text);
+
+  if (tradeMatch) {
+    return {
+      type,
+      quantity: parseNumber(tradeMatch[1]),
+      symbol: normalizeSymbol(tradeMatch[2]),
+      unitPrice: parseNumber(tradeMatch[3])
+    };
+  }
+
+  const symbolMatch = SYMBOL_IN_PARENTHESES_PATTERN.exec(text);
+
+  return {
+    type,
+    symbol: symbolMatch ? normalizeSymbol(symbolMatch[1]) : undefined
+  };
+}
+
+export interface AggregatedHolding {
+  costBasis?: number;
+  marketValue?: number;
+  shares: number;
+  symbol: string;
+}
+
+/**
+ * Sums the lots of the same symbol. Holdings without a symbol or without a
+ * share count are returned separately, since they cannot be reconciled.
+ */
+export function aggregateHoldings(holdings: SimplefinHolding[] = []) {
+  const bySymbol = new Map<string, AggregatedHolding>();
+  const unusable: SimplefinHolding[] = [];
+
+  for (const holding of holdings) {
+    const symbol = normalizeSymbol(holding.symbol);
+    const shares = parseNumber(holding.shares);
+
+    if (!symbol || shares === undefined) {
+      unusable.push(holding);
+      continue;
+    }
+
+    const costBasis = parseNumber(holding.cost_basis);
+    const marketValue = parseNumber(holding.market_value);
+    const existing = bySymbol.get(symbol);
+
+    bySymbol.set(symbol, {
+      symbol,
+      costBasis: addOptional(existing?.costBasis, costBasis, !existing),
+      marketValue: addOptional(existing?.marketValue, marketValue, !existing),
+      shares: (existing?.shares ?? 0) + shares
+    });
+  }
+
+  return { holdings: [...bySymbol.values()], unusable };
+}
+
+function addOptional(
+  a: number | undefined,
+  b: number | undefined,
+  first: boolean
+) {
+  if (first) {
+    return b;
+  }
+
+  // A sum with a missing part would be wrong, hence it becomes unknown
+  return a === undefined || b === undefined ? undefined : a + b;
+}
+
+/**
+ * Cash of an account: the balance minus the market value of its holdings. An
+ * account without holdings is all cash.
+ */
+export function getCashBalance(
+  account: Pick<SimplefinAccount, 'balance' | 'holdings'>
+) {
+  const balance = parseNumber(account.balance);
+
+  if (balance === undefined) {
+    return undefined;
+  }
+
+  if (!account.holdings?.length) {
+    return balance;
+  }
+
+  let marketValue = 0;
+
+  for (const holding of account.holdings) {
+    const value = parseNumber(holding.market_value);
+
+    if (value === undefined) {
+      return undefined;
+    }
+
+    marketValue += value;
+  }
+
+  return roundCurrency(balance - marketValue);
+}
+
+export function roundCurrency(value: number) {
+  return Math.round(value * 100) / 100;
+}
+
+/**
+ * Compares the share count per symbol which SimpleFIN reports with the share
+ * count which Ghostfolio derives from its activities and gives the BUY and
+ * SELL activities that make them equal. A symbol which Ghostfolio holds but
+ * SimpleFIN does not list is sold in full, without a unit price: the caller
+ * prices it with a quote.
+ */
+export function getHoldingAdjustments({
+  currentQuantities,
+  holdings
+}: {
+  currentQuantities: Record<string, number>;
+  holdings: AggregatedHolding[];
+}): HoldingAdjustment[] {
+  const adjustments: HoldingAdjustment[] = [];
+  const reportedSymbols = new Set<string>();
+
+  for (const { costBasis, marketValue, shares, symbol } of holdings) {
+    reportedSymbols.add(symbol);
+
+    const currentQuantity = currentQuantities[symbol] ?? 0;
+    const delta = shares - currentQuantity;
+
+    if (Math.abs(delta) <= QUANTITY_TOLERANCE) {
+      continue;
+    }
+
+    const marketPrice =
+      marketValue !== undefined && shares > 0
+        ? marketValue / shares
+        : undefined;
+
+    // The first position of a symbol uses the cost basis, so that the
+    // performance starts from what was paid instead of from today's price
+    const unitPrice =
+      delta > 0 &&
+      currentQuantity <= QUANTITY_TOLERANCE &&
+      costBasis !== undefined &&
+      costBasis > 0 &&
+      shares > 0
+        ? costBasis / shares
+        : marketPrice;
+
+    adjustments.push({
+      currentQuantity,
+      symbol,
+      quantity: Math.abs(delta),
+      targetQuantity: shares,
+      type: delta > 0 ? 'BUY' : 'SELL',
+      unitPrice
+    });
+  }
+
+  for (const [symbol, currentQuantity] of Object.entries(currentQuantities)) {
+    if (reportedSymbols.has(symbol) || currentQuantity <= QUANTITY_TOLERANCE) {
+      continue;
+    }
+
+    adjustments.push({
+      currentQuantity,
+      symbol,
+      quantity: currentQuantity,
+      targetQuantity: 0,
+      type: 'SELL'
+    });
+  }
+
+  return adjustments.sort((a, b) => a.symbol.localeCompare(b.symbol));
+}
+
+/**
+ * Guards against a sync which would empty the portfolio because SimpleFIN
+ * returned an incomplete set of holdings for a day: more than half of the
+ * held symbols sold in full is treated as bad data, not as trades.
+ */
+export function isSuspiciousLiquidation({
+  adjustments,
+  currentQuantities
+}: {
+  adjustments: HoldingAdjustment[];
+  currentQuantities: Record<string, number>;
+}) {
+  const heldSymbols = Object.values(currentQuantities).filter((quantity) => {
+    return quantity > QUANTITY_TOLERANCE;
+  }).length;
+
+  if (heldSymbols < 2) {
+    return false;
+  }
+
+  const fullSales = adjustments.filter(({ targetQuantity, type }) => {
+    return type === 'SELL' && targetQuantity <= QUANTITY_TOLERANCE;
+  }).length;
+
+  return fullSales / heldSymbols > 0.5;
+}
+
+/**
+ * A stock split changes the share count without money changing hands. A
+ * forward split becomes a BUY at a unit price of 0, which keeps the amount
+ * invested and lowers the average price per share. A reverse split cannot be
+ * booked without a made-up loss, and a split whose symbol is unknown cannot
+ * be assigned, hence both are left for a review: a split without a symbol
+ * holds back every adjustment of the account.
+ */
+export function applySplits({
+  adjustments,
+  splitSymbols
+}: {
+  adjustments: HoldingAdjustment[];
+  splitSymbols: (string | null | undefined)[];
+}) {
+  if (splitSymbols.length === 0) {
+    return { adjustments, splitsNeedingReview: 0 };
+  }
+
+  if (splitSymbols.some((symbol) => !symbol)) {
+    return { adjustments: [], splitsNeedingReview: splitSymbols.length };
+  }
+
+  const result: HoldingAdjustment[] = [];
+  let splitsNeedingReview = 0;
+
+  for (const adjustment of adjustments) {
+    if (!splitSymbols.includes(adjustment.symbol)) {
+      result.push(adjustment);
+    } else if (
+      adjustment.type === 'BUY' &&
+      adjustment.currentQuantity > QUANTITY_TOLERANCE
+    ) {
+      result.push({ ...adjustment, isSplit: true, unitPrice: 0 });
+    } else {
+      splitsNeedingReview++;
+    }
+  }
+
+  return { adjustments: result, splitsNeedingReview };
+}

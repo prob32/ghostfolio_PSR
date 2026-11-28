@@ -424,3 +424,56 @@ enum ViewMode {
   DEFAULT
   ZEN
 }
+
+// Fork (prob32/ghostfolio_PSR): SimpleFIN connector. These models have no
+// relations to the upstream models to keep merges of upstream releases simple.
+
+model PatSimplefinAccount {
+  accountId  String?
+  createdAt  DateTime  @default(now())
+  currency   String?
+  id         String    @id
+  lastSeenAt DateTime?
+  name       String?
+  orgDomain  String?
+  orgName    String?
+  updatedAt  DateTime  @updatedAt
+  userId     String
+
+  @@index([accountId])
+  @@index([userId])
+}
+
+model PatSimplefinSyncRun {
+  dryRun       Boolean
+  error        String?
+  finishedAt   DateTime?
+  id           String    @id @default(uuid())
+  requestCount Int       @default(0)
+  startedAt    DateTime  @default(now())
+  status       String
+  summary      Json?
+  trigger      String
+
+  @@index([startedAt])
+}
+
+model PatSimplefinTransaction {
+  amount             Float
+  createdAt          DateTime @default(now())
+  description        String?
+  id                 String   @id
+  memo               String?
+  payee              String?
+  postedAt           DateTime
+  quantity           Float?
+  simplefinAccountId String
+  status             String
+  symbol             String?
+  type               String
+  unitPrice          Float?
+  updatedAt          DateTime @updatedAt
+
+  @@index([simplefinAccountId, postedAt])
+  @@index([status])
+}

@@ -66,6 +66,8 @@ import { SymbolsModule } from './endpoints/symbols/symbols.module';
 import { TagsModule } from './endpoints/tags/tags.module';
 import { UsersModule } from './endpoints/users/users.module';
 import { WatchlistModule } from './endpoints/watchlist/watchlist.module';
+// Fork (prob32/ghostfolio_PSR)
+import { PatModule } from './pat/pat.module';
 import { PortfolioModule } from './portfolio/portfolio.module';
 
 @Module({
@@ -128,6 +130,7 @@ import { PortfolioModule } from './portfolio/portfolio.module';
     LogoModule,
     MarketDataModule,
     McpModule,
+    PatModule,
     OAuthModule,
     PlatformsModule,
     PortfolioModule,
