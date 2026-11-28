@@ -1,0 +1,60 @@
+# Fork (prob32/ghostfolio_PSR): builds the image of the fork and publishes it
+# to the GitHub Container Registry. The VPS only pulls the image and never
+# builds it, since it has too little memory for the build.
+name: Fork Docker image
+
+on:
+  push:
+    branches:
+      - 'pat'
+  pull_request:
+    branches:
+      - 'pat'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+
+concurrency:
+  group: pat-docker-image-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build_and_push:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Docker metadata
+        id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ghcr.io/${{ github.repository_owner }}/ghostfolio_psr
+          tags: |
+            type=raw,value=pat,enable=${{ github.ref == 'refs/heads/pat' }}
+            type=sha,prefix=pat-,enable=${{ github.event_name != 'pull_request' }}
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Login to GitHub Container Registry
+        if: github.event_name != 'pull_request'
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      # Pull requests only build the image to prove that it builds
+      - name: Build and push
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          platforms: linux/amd64
+          push: ${{ github.event_name != 'pull_request' }}
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
