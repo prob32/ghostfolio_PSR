@@ -22,9 +22,9 @@ runs on a private server that only the tailnet can reach.
   `pat`, and is reviewed before it is deployed.
 - Fork code lives in its own folder (`apps/api/src/app/pat`) and its own
   tables (`Pat*` in `prisma/schema.prisma`). The only edits to upstream files
-  are the module import in `app.module.ts` and the appended models in the
-  schema, each marked `Fork (prob32/ghostfolio_PSR)`, so that merges stay
-  small.
+  are the import of `PatModule` in `app.module.ts` and the appended models in
+  the schema, each marked `Fork (prob32/ghostfolio_PSR)`, so that merges stay
+  small. A new feature of the fork goes into `PatModule`.
 
 ## Configuration of the SimpleFIN connector
 
