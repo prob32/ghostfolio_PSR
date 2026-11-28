@@ -35,6 +35,7 @@ import {
 import type { UserWithSettings } from '@ghostfolio/common/types';
 
 import { Injectable, Logger, OnApplicationBootstrap } from '@nestjs/common';
+import { ContextIdFactory, ModuleRef } from '@nestjs/core';
 import { Cron } from '@nestjs/schedule';
 import { DataSource, Prisma, Type } from '@prisma/client';
 import { format, subDays } from 'date-fns';
@@ -114,7 +115,7 @@ export class SimplefinSyncService implements OnApplicationBootstrap {
     private readonly accountBalanceService: AccountBalanceService,
     private readonly accountService: AccountService,
     private readonly dataProviderService: DataProviderService,
-    private readonly importService: ImportService,
+    private readonly moduleRef: ModuleRef,
     private readonly platformService: PlatformService,
     private readonly prismaService: PrismaService,
     private readonly simplefinClientService: SimplefinClientService,
@@ -515,7 +516,8 @@ export class SimplefinSyncService implements OnApplicationBootstrap {
     summary.activitiesPlanned = activitiesDto.length;
 
     if (activitiesDto.length > 0 && (accountId || isDryRun)) {
-      const imported = await this.importService.import({
+      const importService = await this.getImportService(user);
+      const imported = await importService.import({
         activitiesDto,
         user,
         accountsWithBalancesDto: [],
@@ -807,5 +809,19 @@ export class SimplefinSyncService implements OnApplicationBootstrap {
     const startDate = subDays(lastWritingRun.startedAt, lookbackDays);
 
     return startDate < earliest ? earliest : startDate;
+  }
+
+  /**
+   * The ImportService depends on the request-scoped PortfolioService. Injected
+   * into the constructor, it would make this service request-scoped as well,
+   * and Nest would then register neither the cron job nor the startup hook.
+   * Hence it is resolved per sync, with a request that carries the user.
+   */
+  private async getImportService(user: UserWithSettings) {
+    const contextId = ContextIdFactory.create();
+
+    this.moduleRef.registerRequestByContextId({ user }, contextId);
+
+    return this.moduleRef.resolve(ImportService, contextId, { strict: false });
   }
 }
