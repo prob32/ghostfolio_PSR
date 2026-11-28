@@ -38,18 +38,23 @@ runs on a private server that only the tailnet can reach.
 
 ## Configuration of the SimpleFIN connector
 
-| Variable                         | Default                             | Meaning                                                       |
-| -------------------------------- | ----------------------------------- | ------------------------------------------------------------- |
-| `SIMPLEFIN_ENABLED`              | `false`                             | Runs the daily sync                                           |
-| `SIMPLEFIN_DRY_RUN`              | `true`                              | Records what the sync would do and writes nothing             |
-| `SIMPLEFIN_USER_ID`              |                                     | Ghostfolio user who owns the synced accounts                  |
-| `SIMPLEFIN_ACCESS_URL_FILE`      | `/run/secrets/simplefin-access-url` | File with the access URL, which holds the credentials         |
-| `SIMPLEFIN_ORGANIZATIONS`        | `schwab`                            | Comma-separated organizations whose accounts are synced       |
-| `SIMPLEFIN_CRON`                 | `20 11 * * *`                       | Time of the daily sync (UTC)                                  |
-| `SIMPLEFIN_LOOKBACK_DAYS`        | `7`                                 | Days of transactions fetched before the previous sync         |
-| `SIMPLEFIN_MAX_REQUESTS_PER_DAY` | `6`                                 | Request budget, capped at the 24 a day which SimpleFIN allows |
-| `SIMPLEFIN_PLATFORM_NAME`        | `Charles Schwab`                    | Platform of the accounts which the connector creates          |
-| `SIMPLEFIN_PLATFORM_URL`         | `https://www.schwab.com`            | URL of that platform                                          |
+| Variable                           | Default                             | Meaning                                                       |
+| ---------------------------------- | ----------------------------------- | ------------------------------------------------------------- |
+| `SIMPLEFIN_ENABLED`                | `false`                             | Runs the daily sync                                           |
+| `SIMPLEFIN_DRY_RUN`                | `true`                              | Records what the sync would do and writes nothing             |
+| `SIMPLEFIN_USER_ID`                |                                     | Ghostfolio user who owns the synced accounts                  |
+| `SIMPLEFIN_ACCESS_URL_FILE`        | `/run/secrets/simplefin-access-url` | File with the access URL, which holds the credentials         |
+| `SIMPLEFIN_ORGANIZATIONS`          | `schwab`                            | Comma-separated organizations whose accounts are synced       |
+| `SIMPLEFIN_EXCLUDED_ACCOUNT_NAMES` | `checking`                          | Comma-separated words of account names which are not synced   |
+| `SIMPLEFIN_CRON`                   | `20 11 * * *`                       | Time of the daily sync (UTC)                                  |
+| `SIMPLEFIN_SYNC_ON_STARTUP`        | `false`                             | Also runs one sync 30 seconds after the start                 |
+| `SIMPLEFIN_LOOKBACK_DAYS`          | `7`                                 | Days of transactions fetched before the previous sync         |
+| `SIMPLEFIN_MAX_REQUESTS_PER_DAY`   | `6`                                 | Request budget, capped at the 24 a day which SimpleFIN allows |
+| `SIMPLEFIN_PLATFORM_NAME`          | `Charles Schwab`                    | Platform of the accounts which the connector creates          |
+| `SIMPLEFIN_PLATFORM_URL`           | `https://www.schwab.com`            | URL of that platform                                          |
+
+An empty value counts as unset. To clear a list, for example to sync the
+accounts of every organization, set it to a single comma.
 
 An admin can read the status at `GET /api/v1/pat/simplefin/status` and start a
 sync at `POST /api/v1/pat/simplefin/sync` (body `{ "dryRun": true }` by default).

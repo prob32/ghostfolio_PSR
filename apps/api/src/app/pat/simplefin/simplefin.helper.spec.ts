@@ -140,19 +140,48 @@ describe('SimpleFIN helper', () => {
   });
 
   describe('isAccountIncluded', () => {
-    const schwab = { org: { domain: 'schwab.com', name: 'Charles Schwab' } };
-    const chase = { org: { domain: 'chase.com', name: 'Chase Bank' } };
+    const schwab = {
+      name: 'Roth Contributory IRA ...547',
+      org: { domain: 'schwab.com', name: 'Charles Schwab US' }
+    };
+    const chase = {
+      name: 'Total Checking',
+      org: { domain: 'chase.com', name: 'Chase Bank' }
+    };
 
     it('matches the domain or the name of the organization', () => {
-      expect(isAccountIncluded(schwab, ['Schwab'])).toBe(true);
-      expect(isAccountIncluded(chase, ['schwab'])).toBe(false);
-      expect(isAccountIncluded({ org: { name: 'Chase' } }, ['chase'])).toBe(
+      expect(isAccountIncluded(schwab, { organizations: ['Schwab'] })).toBe(
         true
       );
+      expect(isAccountIncluded(chase, { organizations: ['schwab'] })).toBe(
+        false
+      );
+      expect(
+        isAccountIncluded(
+          { name: 'Card', org: { name: 'Chase' } },
+          { organizations: ['chase'] }
+        )
+      ).toBe(true);
     });
 
-    it('includes every account without a filter', () => {
-      expect(isAccountIncluded(chase, [])).toBe(true);
+    it('includes every organization without a filter', () => {
+      expect(isAccountIncluded(chase, { organizations: [] })).toBe(true);
+    });
+
+    it('leaves out the accounts with an excluded name', () => {
+      expect(
+        isAccountIncluded(
+          { ...schwab, name: 'Investor Checking ...011' },
+          { excludedAccountNames: ['checking'], organizations: ['schwab'] }
+        )
+      ).toBe(false);
+
+      expect(
+        isAccountIncluded(schwab, {
+          excludedAccountNames: ['checking'],
+          organizations: ['schwab']
+        })
+      ).toBe(true);
     });
   });
 
