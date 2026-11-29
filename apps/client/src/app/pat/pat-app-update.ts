@@ -6,10 +6,11 @@
  * browser shows the old version until the page is loaded once more. That hid
  * the Research tab after its deploy.
  *
- * At start the client asks for a new version at once. If one is ready within
- * the first seconds, the page reloads before any input. A version which is
- * ready later, e.g. found by another tab, is offered in a snack bar instead,
- * as a reload could lose a half-written form.
+ * At start the client asks for a new version at once. If one is ready before
+ * the user has typed or clicked anything, the page reloads. Otherwise, e.g.
+ * when another tab finds the new version, a snack bar offers the reload, as
+ * reloading could lose a half-written form. The same holds when the service
+ * worker can no longer serve the saved version.
  */
 import {
   EnvironmentProviders,
@@ -18,19 +19,37 @@ import {
 } from '@angular/core';
 import { MatSnackBar } from '@angular/material/snack-bar';
 import { SwUpdate } from '@angular/service-worker';
-import { filter } from 'rxjs';
+import { filter, map, merge } from 'rxjs';
 
-/** How long after the start a new version replaces the page without asking */
-export const RELOAD_WITHOUT_ASKING_MS = 15000;
+/** Wait before offering the reload again, if another snack bar replaced it */
+export const REOFFER_DELAY_MS = 10000;
+
+export const MESSAGES = {
+  unrecoverable: 'Ghostfolio needs a reload to keep working.',
+  versionReady: 'A new version of Ghostfolio is ready.'
+};
 
 export function providePatAppUpdate(): EnvironmentProviders {
   return provideAppInitializer(() => {
+    let hasUserInput = false;
+
+    const onInput = () => {
+      hasUserInput = true;
+    };
+
+    for (const type of ['keydown', 'pointerdown']) {
+      document.addEventListener(type, onInput, { capture: true, once: true });
+    }
+
     watchForNewVersions({
-      now: () => {
-        return Date.now();
+      hasUserInput: () => {
+        return hasUserInput;
       },
       reload: () => {
         document.location.reload();
+      },
+      schedule: (callback, ms) => {
+        window.setTimeout(callback, ms);
       },
       snackBar: inject(MatSnackBar),
       swUpdate: inject(SwUpdate)
@@ -39,45 +58,68 @@ export function providePatAppUpdate(): EnvironmentProviders {
 }
 
 export function watchForNewVersions({
-  now,
+  hasUserInput,
   reload,
+  schedule,
   snackBar,
   swUpdate
 }: {
-  now: () => number;
+  hasUserInput: () => boolean;
   reload: () => void;
+  schedule: (callback: () => void, ms: number) => void;
   snackBar: Pick<MatSnackBar, 'open'>;
-  swUpdate: Pick<SwUpdate, 'checkForUpdate' | 'isEnabled' | 'versionUpdates'>;
+  swUpdate: Pick<
+    SwUpdate,
+    'checkForUpdate' | 'isEnabled' | 'unrecoverable' | 'versionUpdates'
+  >;
 }) {
   if (!swUpdate.isEnabled) {
     return;
   }
 
-  const startedAt = now();
+  let isOffered = false;
 
-  swUpdate.versionUpdates
-    .pipe(
+  const offerReload = (message: string) => {
+    isOffered = true;
+
+    const snackBarRef = snackBar.open(message, 'Reload');
+
+    snackBarRef.afterDismissed().subscribe(({ dismissedByAction }) => {
+      if (dismissedByAction) {
+        reload();
+      } else {
+        // Another snack bar replaced it
+        schedule(() => {
+          offerReload(message);
+        }, REOFFER_DELAY_MS);
+      }
+    });
+  };
+
+  merge(
+    swUpdate.versionUpdates.pipe(
       filter(({ type }) => {
         return type === 'VERSION_READY';
+      }),
+      map(() => {
+        return MESSAGES.versionReady;
+      })
+    ),
+    swUpdate.unrecoverable.pipe(
+      map(() => {
+        return MESSAGES.unrecoverable;
       })
     )
-    .subscribe(() => {
-      if (now() - startedAt < RELOAD_WITHOUT_ASKING_MS) {
-        reload();
-
-        return;
-      }
-
-      snackBar
-        .open('A new version of Ghostfolio is ready.', 'Reload')
-        .onAction()
-        .subscribe(() => {
-          reload();
-        });
-    });
+  ).subscribe((message) => {
+    if (!hasUserInput()) {
+      reload();
+    } else if (!isOffered) {
+      offerReload(message);
+    }
+  });
 
   // The service worker would check only once the app has been idle for a few
-  // seconds. A found version arrives above as VERSION_READY.
+  // seconds. A version it finds arrives above as VERSION_READY.
   swUpdate.checkForUpdate().catch(() => {
     // Offline or the server is down: keep the saved version
   });

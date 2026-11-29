@@ -1,8 +1,10 @@
-import { VersionEvent } from '@angular/service-worker';
+import { MatSnackBarDismiss } from '@angular/material/snack-bar';
+import { UnrecoverableStateEvent, VersionEvent } from '@angular/service-worker';
 import { Subject } from 'rxjs';
 
 import {
-  RELOAD_WITHOUT_ASKING_MS,
+  MESSAGES,
+  REOFFER_DELAY_MS,
   watchForNewVersions
 } from './pat-app-update';
 
@@ -19,36 +21,51 @@ function setUp({
   checkForUpdate?: jest.Mock;
   isEnabled?: boolean;
 } = {}) {
-  let time = 1000;
-  const snackBarAction = new Subject<void>();
+  let hasUserInput = false;
+  const dismissals: Subject<MatSnackBarDismiss>[] = [];
+  const scheduled: { callback: () => void; ms: number }[] = [];
+  const unrecoverable = new Subject<UnrecoverableStateEvent>();
   const versionUpdates = new Subject<VersionEvent>();
 
   const reload = jest.fn();
   const snackBar = {
-    open: jest.fn().mockReturnValue({
-      onAction: () => {
-        return snackBarAction;
-      }
+    open: jest.fn().mockImplementation(() => {
+      const afterDismissed = new Subject<MatSnackBarDismiss>();
+
+      dismissals.push(afterDismissed);
+
+      return {
+        afterDismissed: () => {
+          return afterDismissed;
+        }
+      };
     })
   };
 
   watchForNewVersions({
-    now: () => {
-      return time;
+    hasUserInput: () => {
+      return hasUserInput;
     },
     reload,
+    schedule: (callback, ms) => {
+      scheduled.push({ callback, ms });
+    },
     snackBar,
-    swUpdate: { checkForUpdate, isEnabled, versionUpdates }
+    swUpdate: { checkForUpdate, isEnabled, unrecoverable, versionUpdates }
   });
 
   return {
-    advance: (ms: number) => {
-      time += ms;
-    },
     checkForUpdate,
+    dismiss: (dismissedByAction: boolean) => {
+      dismissals[dismissals.length - 1].next({ dismissedByAction });
+    },
     reload,
+    scheduled,
     snackBar,
-    snackBarAction,
+    type: () => {
+      hasUserInput = true;
+    },
+    unrecoverable,
     versionUpdates
   };
 }
@@ -71,32 +88,71 @@ describe('watchForNewVersions', () => {
     expect(checkForUpdate).toHaveBeenCalledTimes(1);
   });
 
-  it('reloads without asking when a new version is ready right after the start', () => {
-    const { advance, reload, snackBar, versionUpdates } = setUp();
+  it('reloads without asking while the user has not typed or clicked', () => {
+    const { reload, snackBar, versionUpdates } = setUp();
 
-    advance(RELOAD_WITHOUT_ASKING_MS - 1);
     versionUpdates.next(VERSION_READY);
 
     expect(reload).toHaveBeenCalledTimes(1);
     expect(snackBar.open).not.toHaveBeenCalled();
   });
 
-  it('offers a later version in a snack bar and reloads only on its action', () => {
-    const { advance, reload, snackBar, snackBarAction, versionUpdates } =
-      setUp();
+  it('offers the reload in a snack bar once the user has typed or clicked', () => {
+    const { dismiss, reload, snackBar, type, versionUpdates } = setUp();
 
-    advance(RELOAD_WITHOUT_ASKING_MS);
+    type();
     versionUpdates.next(VERSION_READY);
 
+    expect(snackBar.open).toHaveBeenCalledWith(MESSAGES.versionReady, 'Reload');
+    expect(reload).not.toHaveBeenCalled();
+
+    dismiss(true);
+
+    expect(reload).toHaveBeenCalledTimes(1);
+  });
+
+  it('offers the reload again when another snack bar replaced it', () => {
+    const { dismiss, reload, scheduled, snackBar, type, versionUpdates } =
+      setUp();
+
+    type();
+    versionUpdates.next(VERSION_READY);
+    dismiss(false);
+
+    expect(reload).not.toHaveBeenCalled();
+    expect(scheduled).toHaveLength(1);
+    expect(scheduled[0].ms).toBe(REOFFER_DELAY_MS);
+
+    scheduled[0].callback();
+
+    expect(snackBar.open).toHaveBeenCalledTimes(2);
+    expect(snackBar.open).toHaveBeenLastCalledWith(
+      MESSAGES.versionReady,
+      'Reload'
+    );
+  });
+
+  it('offers the reload only once for several new versions', () => {
+    const { snackBar, type, versionUpdates } = setUp();
+
+    type();
+    versionUpdates.next(VERSION_READY);
+    versionUpdates.next(VERSION_READY);
+
+    expect(snackBar.open).toHaveBeenCalledTimes(1);
+  });
+
+  it('treats an unrecoverable state like a new version', () => {
+    const { reload, snackBar, type, unrecoverable } = setUp();
+
+    type();
+    unrecoverable.next({ reason: 'evicted', type: 'UNRECOVERABLE_STATE' });
+
     expect(snackBar.open).toHaveBeenCalledWith(
-      'A new version of Ghostfolio is ready.',
+      MESSAGES.unrecoverable,
       'Reload'
     );
     expect(reload).not.toHaveBeenCalled();
-
-    snackBarAction.next();
-
-    expect(reload).toHaveBeenCalledTimes(1);
   });
 
   it('ignores the other events of the service worker', () => {
