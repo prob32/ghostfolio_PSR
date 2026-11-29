@@ -122,9 +122,27 @@ describe('Market helper', () => {
             { date: '2024-09-01', marketPrice: 0.5 }
           ],
           endDate: '2024-12-31',
-          endPrice: 50
+          endPrice: 50,
+          startDate: '2023-01-01'
         })
       ).toEqual({ dividendsPerShare: 2, trailingYield: 0.02 });
+    });
+
+    it('takes the yield from the full last year in a short range', () => {
+      // The range covers only the last payment, the yield all four
+      expect(
+        getDividendStatistics({
+          dividends: [
+            { date: '2024-03-15', marketPrice: 0.25 },
+            { date: '2024-06-15', marketPrice: 0.25 },
+            { date: '2024-09-15', marketPrice: 0.25 },
+            { date: '2024-12-15', marketPrice: 0.25 }
+          ],
+          endDate: '2024-12-31',
+          endPrice: 50,
+          startDate: '2024-10-01'
+        })
+      ).toEqual({ dividendsPerShare: 0.25, trailingYield: 0.02 });
     });
   });
 });

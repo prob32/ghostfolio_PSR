@@ -39,22 +39,38 @@ export interface SimplefinConfig {
 export function getSimplefinConfig(
   environment: NodeJS.ProcessEnv = process.env
 ): SimplefinConfig {
-  const values = cleanEnv(environment, {
-    SIMPLEFIN_ACCESS_URL_FILE: str({
-      default: '/run/secrets/simplefin-access-url'
-    }),
-    SIMPLEFIN_CRON: str({ default: '20 11 * * *' }),
-    SIMPLEFIN_DRY_RUN: bool({ default: true }),
-    SIMPLEFIN_ENABLED: bool({ default: false }),
-    SIMPLEFIN_EXCLUDED_ACCOUNT_NAMES: str({ default: 'checking' }),
-    SIMPLEFIN_LOOKBACK_DAYS: num({ default: 7 }),
-    SIMPLEFIN_MAX_REQUESTS_PER_DAY: num({ default: 6 }),
-    SIMPLEFIN_ORGANIZATIONS: str({ default: 'schwab' }),
-    SIMPLEFIN_PLATFORM_NAME: str({ default: 'Charles Schwab' }),
-    SIMPLEFIN_PLATFORM_URL: str({ default: 'https://www.schwab.com' }),
-    SIMPLEFIN_SYNC_ON_STARTUP: bool({ default: false }),
-    SIMPLEFIN_USER_ID: str({ default: '' })
-  });
+  const values = cleanEnv(
+    environment,
+    {
+      SIMPLEFIN_ACCESS_URL_FILE: str({
+        default: '/run/secrets/simplefin-access-url'
+      }),
+      SIMPLEFIN_CRON: str({ default: '20 11 * * *' }),
+      SIMPLEFIN_DRY_RUN: bool({ default: true }),
+      SIMPLEFIN_ENABLED: bool({ default: false }),
+      SIMPLEFIN_EXCLUDED_ACCOUNT_NAMES: str({ default: 'checking' }),
+      SIMPLEFIN_LOOKBACK_DAYS: num({ default: 7 }),
+      SIMPLEFIN_MAX_REQUESTS_PER_DAY: num({ default: 6 }),
+      SIMPLEFIN_ORGANIZATIONS: str({ default: 'schwab' }),
+      SIMPLEFIN_PLATFORM_NAME: str({ default: 'Charles Schwab' }),
+      SIMPLEFIN_PLATFORM_URL: str({ default: 'https://www.schwab.com' }),
+      SIMPLEFIN_SYNC_ON_STARTUP: bool({ default: false }),
+      SIMPLEFIN_USER_ID: str({ default: '' })
+    },
+    {
+      // The default reporter would end the process, and with it Ghostfolio.
+      // Only the names are reported, as a value may hold a secret.
+      reporter: ({ errors }) => {
+        const names = Object.keys(errors).sort();
+
+        if (names.length > 0) {
+          throw new Error(
+            `Invalid configuration of the SimpleFIN connector: ${names.join(', ')}`
+          );
+        }
+      }
+    }
+  );
 
   return {
     accessUrlFile: values.SIMPLEFIN_ACCESS_URL_FILE,

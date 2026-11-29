@@ -196,15 +196,23 @@ export interface AggregatedHolding {
 export function aggregateHoldings(holdings: SimplefinHolding[] = []) {
   const bySymbol = new Map<string, AggregatedHolding>();
   const unusable: SimplefinHolding[] = [];
+  const unusableSymbols = new Set<string>();
 
   for (const holding of holdings) {
-    const symbol = normalizeSymbol(holding.symbol);
-    const shares = parseNumber(holding.shares);
-
-    if (!symbol || shares === undefined) {
+    if (!isUsableHolding(holding)) {
       unusable.push(holding);
+
+      const unusableSymbol = normalizeSymbol(holding.symbol);
+
+      if (unusableSymbol) {
+        unusableSymbols.add(unusableSymbol);
+      }
+
       continue;
     }
+
+    const symbol = normalizeSymbol(holding.symbol);
+    const shares = parseNumber(holding.shares);
 
     const costBasis = parseNumber(holding.cost_basis);
     const marketValue = parseNumber(holding.market_value);
@@ -218,7 +226,11 @@ export function aggregateHoldings(holdings: SimplefinHolding[] = []) {
     });
   }
 
-  return { holdings: [...bySymbol.values()], unusable };
+  for (const symbol of unusableSymbols) {
+    bySymbol.delete(symbol);
+  }
+
+  return { holdings: [...bySymbol.values()], unusable, unusableSymbols };
 }
 
 function addOptional(
@@ -236,7 +248,9 @@ function addOptional(
 
 /**
  * Cash of an account: the balance minus the market value of its holdings. An
- * account without holdings is all cash.
+ * account without holdings is all cash. A holding without a symbol or a share
+ * count, which cannot become a position, stays in the cash, so that its value
+ * does not vanish from the portfolio.
  */
 export function getCashBalance(
   account: Pick<SimplefinAccount, 'balance' | 'holdings'>
@@ -247,13 +261,13 @@ export function getCashBalance(
     return undefined;
   }
 
-  if (!account.holdings?.length) {
-    return balance;
-  }
-
   let marketValue = 0;
 
-  for (const holding of account.holdings) {
+  for (const holding of account.holdings ?? []) {
+    if (!isUsableHolding(holding)) {
+      continue;
+    }
+
     const value = parseNumber(holding.market_value);
 
     if (value === undefined) {
@@ -264,6 +278,13 @@ export function getCashBalance(
   }
 
   return roundCurrency(balance - marketValue);
+}
+
+function isUsableHolding(holding: SimplefinHolding) {
+  return (
+    normalizeSymbol(holding.symbol) !== undefined &&
+    parseNumber(holding.shares) !== undefined
+  );
 }
 
 export function roundCurrency(value: number) {
@@ -279,13 +300,16 @@ export function roundCurrency(value: number) {
  */
 export function getHoldingAdjustments({
   currentQuantities,
-  holdings
+  holdings,
+  ignoredSymbols = new Set()
 }: {
   currentQuantities: Record<string, number>;
   holdings: AggregatedHolding[];
+  /** Symbols which are reported, but whose share count is unknown */
+  ignoredSymbols?: Set<string>;
 }): HoldingAdjustment[] {
   const adjustments: HoldingAdjustment[] = [];
-  const reportedSymbols = new Set<string>();
+  const reportedSymbols = new Set<string>(ignoredSymbols);
 
   for (const { costBasis, marketValue, shares, symbol } of holdings) {
     reportedSymbols.add(symbol);
@@ -342,7 +366,7 @@ export function getHoldingAdjustments({
 
 /**
  * Guards against a sync which would empty the portfolio because SimpleFIN
- * returned an incomplete set of holdings for a day: more than half of the
+ * returned an incomplete set of holdings for a day: half or more of the
  * held symbols sold in full is treated as bad data, not as trades.
  */
 export function isSuspiciousLiquidation({
@@ -364,7 +388,7 @@ export function isSuspiciousLiquidation({
     return type === 'SELL' && targetQuantity <= QUANTITY_TOLERANCE;
   }).length;
 
-  return fullSales / heldSymbols > 0.5;
+  return fullSales / heldSymbols >= 0.5;
 }
 
 /**

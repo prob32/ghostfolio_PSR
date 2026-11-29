@@ -62,6 +62,24 @@ The status and the run summaries hold counts, the names of the accounts and
 the notices of SimpleFIN, with every digit masked, so never an amount or an
 account number.
 
+A run ends as `SUCCEEDED_WITH_WARNINGS` when something needs a look. Per
+account the summary then shows one of these fields set, or an `error`:
+
+| Field                   | Meaning                                                                      |
+| ----------------------- | ---------------------------------------------------------------------------- |
+| `cashHeldBack`          | The holdings are missing or look wrong, so the cash was left as it was       |
+| `buysWithoutPrice`      | Shares to add without a price; held back until a trade or cost basis has one |
+| `sellsWithoutPrice`     | Shares to remove without a price; held back the same way                     |
+| `holdingsUnusable`      | Holdings without a symbol or share count; their value stays in the cash      |
+| `splitsNeedingReview`   | Splits the sync cannot book (no symbol, or a reverse split); see below       |
+| `suspiciousLiquidation` | Most positions vanished at once; the whole account is held back              |
+| `symbolsFailed`         | Symbols Ghostfolio refused to import; tried again on the next sync           |
+
+A split that needs review stays `STAGED` and is counted on every run. Once it
+is booked by hand, or found to need nothing, set the `status` of its row in
+`PatSimplefinTransaction` to `RESOLVED`. A split whose share count already
+matches is retired on its own 3 days after it posts.
+
 ## Safety
 
 - The connector only issues `GET /accounts`, which cannot move money, and
