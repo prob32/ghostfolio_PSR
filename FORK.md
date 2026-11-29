@@ -40,10 +40,10 @@ runs on a private server that only the tailnet can reach.
 - **Updates in the browser** (`apps/client/src/app/pat/pat-app-update.ts`):
   Ghostfolio runs as an offline app, and its service worker kept showing the
   saved version after a deploy until the page was loaded once more. The
-  client now asks for a new version when it opens, and reloads as soon as one
-  is ready, unless the user has typed or clicked by then. In that case, e.g.
-  when another tab finds the new version, a snack bar offers Reload, so a
-  half-written form is not lost.
+  client now asks for a new version when it opens. If one is ready within 30
+  seconds and the user has not typed, clicked or scrolled yet, the page
+  reloads. Otherwise, e.g. when another tab finds the new version, a snack bar
+  offers Reload, so a half-written form is not lost.
 
 ## Keeping up with upstream
 
