@@ -57,6 +57,10 @@ export type PatSimplefinTransactionType =
   | 'INTEREST'
   | 'OTHER'
   | 'REINVEST'
+  /** Money from a security, without a word of the type: a dividend or a sale */
+  | 'SECURITY_CREDIT'
+  /** Money to a security, without a word of the type: a purchase */
+  | 'SECURITY_DEBIT'
   | 'SELL'
   | 'SPLIT'
   | 'TRANSFER';
@@ -79,4 +83,15 @@ export interface HoldingAdjustment {
   targetQuantity: number;
   type: 'BUY' | 'SELL';
   unitPrice?: number;
+}
+
+export interface SecurityName {
+  /** Name of the security, normalized with normalizeSecurityName */
+  name: string;
+  symbol: string;
+}
+
+export interface DividendPerShare {
+  date: Date;
+  dividendPerShare: number;
 }
