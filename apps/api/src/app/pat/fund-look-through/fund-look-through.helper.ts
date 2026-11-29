@@ -149,12 +149,12 @@ export function getNportFilings({
       return;
     }
 
-    const folder = `https://www.sec.gov/Archives/edgar/data/${cikNumber}/${accessionNumber.replace(/-/g, '')}`;
+    const folder = getFilingFolder({ accessionNumber, cik: cikNumber });
 
     filings.push({
       accessionNumber,
       filingDate,
-      headerUrl: `${folder}/${accessionNumber}.hdr.sgml`,
+      headerUrl: getFilingHeaderUrl({ accessionNumber, cik: cikNumber }),
       primaryDocumentUrl: `${folder}/primary_doc.xml`
     });
   });
@@ -162,6 +162,107 @@ export function getNportFilings({
   return filings.sort((a, b) => {
     return b.filingDate.localeCompare(a.filingDate);
   });
+}
+
+/** The header (.hdr.sgml) of a filing, which names its series and classes */
+export function getFilingHeaderUrl({
+  accessionNumber,
+  cik
+}: {
+  accessionNumber: string;
+  cik: string;
+}) {
+  return `${getFilingFolder({ accessionNumber, cik })}/${accessionNumber}.hdr.sgml`;
+}
+
+export interface FullTextSearchHit {
+  accessionNumber: string;
+  cik: string;
+  fileDate: string;
+}
+
+/** Forms of a prospectus, which name the ticker of every class they offer */
+const PROSPECTUS_FORMS = new Set(['485BPOS', '497', '497K']);
+
+/**
+ * The prospectuses among the hits of the full-text search of EDGAR
+ * (efts.sec.gov), the newest first. A new share class, e.g. the ETF class of
+ * a mutual fund, can be missing from the list of tickers for months, while
+ * its prospectus names its ticker from the start.
+ */
+export function parseFullTextSearchHits(json: unknown): FullTextSearchHit[] {
+  const hits = (json as { hits?: { hits?: unknown } })?.hits?.hits;
+  const results: FullTextSearchHit[] = [];
+
+  for (const hit of Array.isArray(hits) ? hits : []) {
+    const { _id, _source } = (hit ?? {}) as {
+      _id?: unknown;
+      _source?: {
+        adsh?: unknown;
+        ciks?: unknown;
+        file_date?: unknown;
+        form?: unknown;
+        root_forms?: unknown;
+      };
+    };
+
+    const forms = [
+      _source?.form,
+      ...(Array.isArray(_source?.root_forms)
+        ? (_source.root_forms as unknown[])
+        : [])
+    ].map(toText);
+
+    const accessionNumber = toText(_source?.adsh) || toText(_id).split(':')[0];
+    const cik = toText(
+      Array.isArray(_source?.ciks) ? _source.ciks[0] : undefined
+    );
+
+    if (
+      !forms.some((form) => {
+        return PROSPECTUS_FORMS.has(form.toUpperCase());
+      }) ||
+      !/^\d{10}-\d{2}-\d{6}$/.test(accessionNumber) ||
+      !/^\d{1,10}$/.test(cik) ||
+      results.some((result) => {
+        return result.accessionNumber === accessionNumber;
+      })
+    ) {
+      continue;
+    }
+
+    results.push({
+      accessionNumber,
+      cik: String(Number(cik)),
+      fileDate: toText(_source?.file_date)
+    });
+  }
+
+  return results.sort((a, b) => {
+    return b.fileDate.localeCompare(a.fileDate);
+  });
+}
+
+/**
+ * The series of a symbol in a filing header: the series with a class of that
+ * ticker, or else the only series of the header, as a new class may not have
+ * its ticker in the header yet
+ */
+export function findSeriesInHeader(
+  tickersBySeries: Map<string, string[]>,
+  symbol: string
+) {
+  const normalized = symbol.trim().toUpperCase();
+
+  for (const [seriesId, tickers] of tickersBySeries) {
+    if (tickers.includes(normalized)) {
+      return seriesId;
+    }
+  }
+
+  return tickersBySeries.size === 1
+    ? [...tickersBySeries.keys()][0]
+    : undefined;
 }
 
 /** The series of a filing header (.hdr.sgml) with the tickers of their classes */
@@ -305,6 +406,16 @@ function toCanonicalJson(value: unknown): string {
   }
 
   return JSON.stringify(value ?? null);
+}
+
+function getFilingFolder({
+  accessionNumber,
+  cik
+}: {
+  accessionNumber: string;
+  cik: string;
+}) {
+  return `https://www.sec.gov/Archives/edgar/data/${cik}/${accessionNumber.replace(/-/g, '')}`;
 }
 
 function getTagText(xml: string, tag: string) {
