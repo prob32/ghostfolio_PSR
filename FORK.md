@@ -219,7 +219,11 @@ access. The tables `PatApiAuditLog` and `PatApiBackup` stay.
 ## Research tab
 
 **Portfolio > Research** shows two lists. Only admins see the tab, as its
-routes need `accessAdminControl`.
+routes need `accessAdminControl`. It is built from Ghostfolio's own parts
+(`gf-toggle`, outlined cards, `gf-table`, `gf-activity-type`, `gf-value` and
+detail dialogs), so it looks like the rest of the app in both themes. Tickets
+show as cards; a card opens the ticket in a dialog. A note row opens the note
+in a dialog.
 
 **Trade tickets.** A ticket is a proposed trade of 1 to 10 legs (e.g. sell
 DFAC, buy DFAU) with its strategy reasoning (Markdown), its sources, and notes
@@ -254,7 +258,8 @@ on how to execute it. It moves through these states:
   the holdings of the account in Ghostfolio, so Claude never needs to name a
   balance.
 - **How to place at Schwab** lists each order with its account, action,
-  symbol, quantity, order type and timing. Pat enters them at schwab.com and
+  symbol, quantity, order type and timing, with copy buttons for the symbol,
+  the quantity and the limit price. Pat enters them at schwab.com and
   then marks the ticket as placed; the SimpleFIN sync books the trades.
 
 **Library.** Research notes, one per key (e.g. `CP-001`, `framework`,

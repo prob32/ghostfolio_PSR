@@ -5,9 +5,11 @@
  * it at Schwab and then marks the ticket as placed.
  */
 import { PortfolioPosition } from '@ghostfolio/common/interfaces';
+import { GfActivityTypeComponent } from '@ghostfolio/ui/activity-type';
 import { GfDialogFooterComponent } from '@ghostfolio/ui/dialog-footer';
 import { GfDialogHeaderComponent } from '@ghostfolio/ui/dialog-header';
 import { DataService } from '@ghostfolio/ui/services';
+import { GfValueComponent } from '@ghostfolio/ui/value';
 
 import { HttpErrorResponse } from '@angular/common/http';
 import {
@@ -20,6 +22,7 @@ import {
 } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { MatButtonModule } from '@angular/material/button';
+import { MatCardModule } from '@angular/material/card';
 import {
   MAT_DIALOG_DATA,
   MatDialogModule,
@@ -52,10 +55,13 @@ import {
   changeDetection: ChangeDetectionStrategy.OnPush,
   host: { class: 'd-flex flex-column h-100' },
   imports: [
+    GfActivityTypeComponent,
     GfDialogFooterComponent,
     GfDialogHeaderComponent,
+    GfValueComponent,
     MarkdownModule,
     MatButtonModule,
+    MatCardModule,
     MatDialogModule,
     MatFormFieldModule,
     MatInputModule,

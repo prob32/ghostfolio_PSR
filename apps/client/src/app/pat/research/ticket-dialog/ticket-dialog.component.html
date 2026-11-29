@@ -1,0 +1,236 @@
+<gf-dialog-header
+  position="center"
+  [deviceType]="data.deviceType"
+  [title]="ticket().title"
+  (closeButtonClicked)="onClose()"
+/>
+
+<div class="flex-grow-1" mat-dialog-content>
+  <div class="align-items-center d-flex flex-wrap gf-pat-gap mb-3">
+    <span
+      class="badge fw-normal px-2 rounded-pill text-uppercase"
+      [class]="getStatusClass(ticket().status)"
+      >{{ ticket().status }}</span
+    >
+    <span class="small text-body-secondary"
+      >{{ ticket().key }} · revision {{ ticket().revision }} · proposed
+      {{ ticket().createdAt | date: 'mediumDate' }} · updated
+      {{ ticket().updatedAt | date: 'medium' }}</span
+    >
+  </div>
+
+  <p>{{ ticket().summary }}</p>
+
+  <h3 class="h6">Orders</h3>
+  <div class="mb-4 overflow-x-auto">
+    <table class="gf-table w-100" mat-table [dataSource]="ticket().legs">
+      <ng-container matColumnDef="action">
+        <th *matHeaderCellDef class="px-1" mat-header-cell>Action</th>
+        <td *matCellDef="let leg" class="px-1" mat-cell>
+          <gf-activity-type [activityType]="leg.action" />
+        </td>
+      </ng-container>
+
+      <ng-container matColumnDef="symbol">
+        <th *matHeaderCellDef class="px-1" mat-header-cell>Symbol</th>
+        <td *matCellDef="let leg" class="px-1" mat-cell>
+          <a
+            queryParamsHandling="merge"
+            [queryParams]="{
+              dataSource: leg.dataSource,
+              holdingDetailDialog: true,
+              symbol: leg.symbol
+            }"
+            [routerLink]="[]"
+            >{{ leg.symbol }}</a
+          >
+        </td>
+      </ng-container>
+
+      <ng-container matColumnDef="account">
+        <th
+          *matHeaderCellDef
+          class="d-none d-lg-table-cell px-1"
+          mat-header-cell
+        >
+          Account
+        </th>
+        <td *matCellDef="let leg" class="d-none d-lg-table-cell px-1" mat-cell>
+          {{ leg.accountName ?? leg.accountId }}
+        </td>
+      </ng-container>
+
+      <ng-container matColumnDef="size">
+        <th *matHeaderCellDef class="px-1" mat-header-cell>Size</th>
+        <td *matCellDef="let leg" class="px-1" mat-cell>
+          {{ getLegSize(leg) }}
+        </td>
+      </ng-container>
+
+      <ng-container matColumnDef="order">
+        <th *matHeaderCellDef class="px-1" mat-header-cell>Order</th>
+        <td *matCellDef="let leg" class="px-1 text-nowrap" mat-cell>
+          @if (leg.orderType === 'LIMIT') {
+            Limit {{ leg.limitPrice }}
+          } @else {
+            Market
+          }
+          · {{ leg.timeInForce }}
+        </td>
+      </ng-container>
+
+      <tr *matHeaderRowDef="displayedColumns" mat-header-row></tr>
+      <tr *matRowDef="let row; columns: displayedColumns" mat-row></tr>
+    </table>
+    @for (leg of ticket().legs; track $index) {
+      @if (leg.note) {
+        <p class="mb-0 mt-2 small text-body-secondary">
+          {{ leg.action }} {{ leg.symbol }}: {{ leg.note }}
+        </p>
+      }
+    }
+  </div>
+
+  <h3 class="h6">Reasoning</h3>
+  <markdown class="d-block gf-pat-markdown mb-4" [data]="ticket().reasoning" />
+
+  <h3 class="h6">Sources</h3>
+  <ul class="mb-4 ps-3">
+    @for (citation of ticket().citations; track $index) {
+      <li>
+        @if (citation.noteKey) {
+          <a
+            class="cursor-pointer"
+            role="button"
+            tabindex="0"
+            (click)="onOpenCitedNote(citation.noteKey)"
+            (keydown.enter)="onOpenCitedNote(citation.noteKey)"
+            >{{ citation.label }}</a
+          >
+          <span class="ms-1 small text-body-secondary"
+            >{{ citation.noteKey }}
+            @if (citation.noteRevision) {
+              revision {{ citation.noteRevision }}
+            }
+          </span>
+          @if (getCitationChange(citation); as change) {
+            <span class="gf-pat-stale ms-1 small">({{ change }})</span>
+          }
+        } @else {
+          {{ citation.label }}
+        }
+        @if (citation.url) {
+          <a
+            class="ms-2"
+            rel="noopener noreferrer"
+            target="_blank"
+            [href]="citation.url"
+            >Open</a
+          >
+        }
+      </li>
+    }
+  </ul>
+
+  @if (ticket().executionNotes) {
+    <h3 class="h6">How to execute</h3>
+    <markdown
+      class="d-block gf-pat-markdown mb-4"
+      [data]="ticket().executionNotes"
+    />
+  }
+
+  <h3 class="h6">Decision</h3>
+  @switch (ticket().status) {
+    @case ('PROPOSED') {
+      @if (hasStaleCitation()) {
+        <p class="gf-pat-stale small">
+          A cited note changed after Claude published this ticket. You can
+          reject it now; approval waits until Claude publishes it again.
+        </p>
+      }
+      <mat-form-field appearance="outline" class="w-100">
+        <mat-label>Note with your decision (optional)</mat-label>
+        <textarea
+          matInput
+          rows="2"
+          [value]="decisionNote()"
+          (input)="onDecisionNoteChange($event)"
+        ></textarea>
+      </mat-form-field>
+      <div class="d-flex flex-wrap gf-pat-gap justify-content-end">
+        <button
+          mat-button
+          type="button"
+          [disabled]="isSubmitting()"
+          (click)="onDecide('REJECTED')"
+        >
+          Reject
+        </button>
+        <button
+          color="primary"
+          mat-flat-button
+          type="button"
+          [disabled]="isSubmitting() || hasStaleCitation()"
+          (click)="onDecide('APPROVED')"
+        >
+          Approve revision {{ ticket().revision }}
+        </button>
+      </div>
+    }
+    @case ('APPROVED') {
+      <p>
+        You approved revision {{ ticket().revision }} on
+        {{ ticket().decidedAt | date: 'medium' }}.
+        @if (ticket().decisionNote) {
+          Note: “{{ ticket().decisionNote }}”
+        }
+      </p>
+      <div class="d-flex justify-content-end">
+        <button
+          color="primary"
+          mat-flat-button
+          type="button"
+          (click)="onPlaceAtSchwab()"
+        >
+          How to place at Schwab
+        </button>
+      </div>
+    }
+    @case ('PLACED') {
+      <p class="mb-0">
+        Approved {{ ticket().decidedAt | date: 'medium' }}, placed
+        {{ ticket().placedAt | date: 'medium' }}.
+        @if (ticket().placedNote) {
+          Note: “{{ ticket().placedNote }}”
+        }
+      </p>
+    }
+    @case ('REJECTED') {
+      <p class="mb-0">
+        You rejected revision {{ ticket().revision }} on
+        {{ ticket().decidedAt | date: 'medium' }}.
+        @if (ticket().decisionNote) {
+          Note: “{{ ticket().decisionNote }}”
+        }
+      </p>
+    }
+    @case ('WITHDRAWN') {
+      <p class="mb-0">
+        Claude withdrew this proposal on
+        {{ ticket().withdrawnAt | date: 'medium' }}.
+        @if (ticket().withdrawnNote) {
+          Reason: “{{ ticket().withdrawnNote }}”
+        }
+      </p>
+    }
+  }
+  @if (error()) {
+    <p class="mb-0 mt-2 text-danger">{{ error() }}</p>
+  }
+</div>
+
+<gf-dialog-footer
+  [deviceType]="data.deviceType"
+  (closeButtonClicked)="onClose()"
+/>

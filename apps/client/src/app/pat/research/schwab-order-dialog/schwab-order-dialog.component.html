@@ -7,90 +7,105 @@
 
 <div class="flex-grow-1" mat-dialog-content>
   <p>
-    Ghostfolio cannot place orders. Enter each order below on schwab.com, in
-    this order. The share counts come from your holdings in Ghostfolio, so check
-    them against the position at Schwab before you place an order.
+    Ghostfolio cannot place orders. Sign in at schwab.com, open the trade ticket
+    for stocks and ETFs (Trade menu) and enter each order below, in this order.
+    The share counts come from your holdings in Ghostfolio, so check them
+    against the position at Schwab before you place an order.
   </p>
 
   @if (data.ticket.executionNotes) {
-    <div class="gf-pat-box mb-3 p-3">
-      <h3 class="h6">Notes on this trade</h3>
-      <markdown class="d-block" [data]="data.ticket.executionNotes" />
-    </div>
+    <mat-card appearance="outlined" class="mb-3">
+      <mat-card-content>
+        <h3 class="h6">Notes on this trade</h3>
+        <markdown
+          class="d-block gf-pat-markdown"
+          [data]="data.ticket.executionNotes"
+        />
+      </mat-card-content>
+    </mat-card>
   }
 
-  <ol class="gf-pat-steps">
-    <li class="mb-3">
-      Sign in at schwab.com and open the trade ticket for stocks and ETFs (Trade
-      menu).
-    </li>
-
-    @if (steps() === undefined) {
-      <li class="mb-3">
-        <ngx-skeleton-loader
-          animation="pulse"
-          [theme]="{ height: '6rem', width: '100%' }"
-        />
-      </li>
-    } @else {
-      @for (step of steps(); track $index) {
-        <li class="mb-3">
-          <div class="fw-bold mb-2">
-            Order {{ $index + 1 }}: {{ step.action }} {{ step.symbol }}
+  @if (steps() === undefined) {
+    <ngx-skeleton-loader
+      animation="pulse"
+      class="d-block mb-3"
+      [theme]="{ height: '10rem', width: '100%' }"
+    />
+  } @else {
+    @for (step of steps(); track $index) {
+      <mat-card appearance="outlined" class="mb-3">
+        <mat-card-content>
+          <div class="align-items-center d-flex gf-pat-gap mb-3">
+            <gf-activity-type
+              [activityType]="step.action === 'Buy' ? 'BUY' : 'SELL'"
+            />
+            <span class="fw-bold"
+              >Order {{ $index + 1 }}: {{ step.action }} {{ step.symbol }}</span
+            >
           </div>
-          <dl class="gf-pat-fields mb-2">
-            <dt>Account</dt>
-            <dd>{{ step.account }}</dd>
-            <dt>Action</dt>
-            <dd>{{ step.action }}</dd>
-            <dt>Symbol</dt>
-            <dd>
-              <code>{{ step.symbol }}</code>
-            </dd>
-            <dt>Quantity</dt>
-            <dd>
-              @if (step.quantity) {
-                <code>{{ step.quantity }}</code> shares
-              } @else {
-                Work it out at Schwab (see below)
-              }
-              <div class="gf-pat-detail">{{ step.detail }}</div>
-            </dd>
-            <dt>Order type</dt>
-            <dd>
-              {{ step.orderType }}
-              @if (step.limitPrice) {
-                , limit price <code>{{ step.limitPrice }}</code>
-                @if (step.priceCurrency) {
-                  {{ step.priceCurrency }}
-                }
-              }
-            </dd>
-            <dt>Timing</dt>
-            <dd>{{ step.timing }}</dd>
-          </dl>
+          <div class="row">
+            <div class="col-6 col-md-4 mb-3">
+              <gf-value [value]="step.account">Account</gf-value>
+            </div>
+            <div class="col-6 col-md-4 mb-3">
+              <gf-value [value]="step.action">Action</gf-value>
+            </div>
+            <div class="col-6 col-md-4 mb-3">
+              <gf-value
+                [enableCopyToClipboardButton]="true"
+                [value]="step.symbol"
+                >Symbol</gf-value
+              >
+            </div>
+            <div class="col-6 col-md-4 mb-3">
+              <gf-value
+                [enableCopyToClipboardButton]="!!step.quantity"
+                [value]="step.quantity ?? 'Work it out'"
+                >Quantity (shares)</gf-value
+              >
+            </div>
+            <div class="col-6 col-md-4 mb-3">
+              <gf-value [value]="step.orderType">Order type</gf-value>
+            </div>
+            @if (step.limitPrice) {
+              <div class="col-6 col-md-4 mb-3">
+                <gf-value
+                  [enableCopyToClipboardButton]="true"
+                  [value]="step.limitPrice"
+                  >Limit price
+                  @if (step.priceCurrency) {
+                    ({{ step.priceCurrency }})
+                  }
+                </gf-value>
+              </div>
+            }
+            <div class="col-6 col-md-4 mb-3">
+              <gf-value [value]="step.timing">Timing</gf-value>
+            </div>
+          </div>
+          <p class="mb-2 small text-body-secondary">{{ step.detail }}</p>
           @if (step.note) {
-            <p class="gf-pat-detail mb-2">{{ step.note }}</p>
+            <p class="mb-2 small text-body-secondary">{{ step.note }}</p>
           }
-          <p class="mb-0">
+          <p class="mb-0 small">
             Review the order, check the estimated amount, place it and write
             down the order number.
           </p>
-        </li>
-      }
+        </mat-card-content>
+      </mat-card>
     }
+  }
 
-    <li class="mb-3">
-      A sale settles one business day later. In a cash account you can buy with
-      its proceeds right away, but selling those new shares before the sale
-      settles is a good-faith violation.
-    </li>
+  <p class="small text-body-secondary">
+    A sale settles one business day later. In a cash account you can buy with
+    its proceeds right away, but selling those new shares before the sale
+    settles is a good-faith violation.
+  </p>
 
-    <li>
-      When every order is in, mark the ticket as placed. The daily SimpleFIN
-      sync then books the trades in Ghostfolio.
-    </li>
-  </ol>
+  <p>
+    When every order is in, mark the ticket as placed. The daily SimpleFIN sync
+    then books the trades in Ghostfolio.
+  </p>
 
   @if (data.ticket.status === 'APPROVED') {
     <mat-form-field appearance="outline" class="w-100">

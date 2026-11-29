@@ -1,0 +1,64 @@
+// Fork (prob32/ghostfolio_PSR): styles which the Research tab and its
+// dialogs share. Each component includes them in its :host.
+
+@mixin theme-variables {
+  --gf-pat-line: rgba(
+    var(--palette-foreground-divider),
+    var(--palette-foreground-divider-alpha)
+  );
+  --gf-pat-stale: #664d03;
+  --gf-pat-tint: rgba(var(--palette-foreground-text), 0.05);
+}
+
+@mixin theme-variables-dark {
+  --gf-pat-line: rgba(
+    var(--palette-foreground-divider-dark),
+    var(--palette-foreground-divider-dark-alpha)
+  );
+  --gf-pat-stale: #ffda6a;
+  --gf-pat-tint: rgba(var(--palette-foreground-text-dark), 0.05);
+}
+
+@mixin styles {
+  @include theme-variables;
+
+  // Ghostfolio's Bootstrap leaves out the gap utilities
+  .gf-pat-gap {
+    gap: 0.5rem;
+  }
+
+  .gf-pat-chip {
+    background-color: var(--gf-pat-tint);
+    color: inherit;
+    text-decoration: none;
+  }
+
+  .gf-pat-stale {
+    color: var(--gf-pat-stale);
+  }
+
+  // Markdown of the reasoning and of the notes, e.g. the tables of a scorecard
+  .gf-pat-markdown {
+    overflow-x: auto;
+
+    ::ng-deep {
+      h1,
+      h2,
+      h3 {
+        font-size: 1.1rem;
+        margin-top: 1rem;
+      }
+
+      table {
+        border-collapse: collapse;
+        margin-bottom: 1rem;
+
+        td,
+        th {
+          border: 1px solid var(--gf-pat-line);
+          padding: 0.25rem 0.5rem;
+        }
+      }
+    }
+  }
+}
