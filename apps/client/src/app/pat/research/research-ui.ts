@@ -22,7 +22,7 @@ export const KIND_LABELS: Record<PatResearchKind, string> = {
 export function getDialogSize(deviceType: string) {
   return {
     autoFocus: false,
-    height: deviceType === 'mobile' ? '98vh' : '80vh',
+    height: deviceType === 'mobile' ? '98dvh' : '80vh',
     panelClass: deviceType === 'mobile' ? 'gf-mobile-dialog' : undefined,
     width: deviceType === 'mobile' ? '100vw' : '50rem'
   };
