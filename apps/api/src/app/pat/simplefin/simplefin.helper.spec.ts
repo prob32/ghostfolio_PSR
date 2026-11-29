@@ -2,11 +2,16 @@ import {
   aggregateHoldings,
   applySplits,
   classifyTransaction,
+  findSymbolBySecurityName,
   getCashBalance,
   getHoldingAdjustments,
+  getImpliedUnitPrice,
+  getSecurityNames,
   isAccountIncluded,
+  isDividendPayment,
   isSuspiciousLiquidation,
   maskDigits,
+  normalizeSecurityName,
   normalizeSymbol,
   parseAccessUrl,
   parseNumber
@@ -79,6 +84,184 @@ describe('SimpleFIN helper', () => {
       expect(normalizeSymbol(' brk/b ')).toBe('BRK-B');
       expect(normalizeSymbol('BRK.B')).toBe('BRK-B');
       expect(normalizeSymbol('')).toBeUndefined();
+    });
+  });
+
+  describe('security names', () => {
+    const securityNames = getSecurityNames([
+      { description: 'Dimensional U.S. Core Equity 2 ETF', symbol: 'DFAC' },
+      {
+        description: "Dimensional Int'l Core Equity Market ETF",
+        symbol: 'DFAI'
+      },
+      { description: 'Schwab US Dividend Equity ETF', symbol: 'SCHD' },
+      { description: 'Vanguard Total Stock Market ETF', symbol: 'VTI' },
+      { description: 'Vanguard Total International Stock ETF', symbol: 'VXUS' },
+      { symbol: 'NONAME' }
+    ]);
+
+    it('normalizes the punctuation of a name', () => {
+      expect(normalizeSecurityName('Dimensional U.S. Core Equity 2 ETF')).toBe(
+        'DIMENSIONAL US CORE EQUITY 2 ETF'
+      );
+      expect(normalizeSecurityName("DFA INT'L  -  CORE")).toBe('DFA INTL CORE');
+      expect(normalizeSecurityName('..')).toBeUndefined();
+      expect(securityNames).toHaveLength(5);
+    });
+
+    it('finds the symbol by a full or a cut short name', () => {
+      expect(
+        findSymbolBySecurityName({
+          securityNames,
+          texts: ['DIMENSIONAL US CORE EQUITY 2 ETF']
+        })
+      ).toBe('DFAC');
+
+      expect(
+        findSymbolBySecurityName({
+          securityNames,
+          texts: [undefined, 'DIMENSIONAL INTL CORE EQUITY MA']
+        })
+      ).toBe('DFAI');
+    });
+
+    it('finds no symbol for an ambiguous or too short name', () => {
+      expect(
+        findSymbolBySecurityName({ securityNames, texts: ['VANGUARD TOTAL'] })
+      ).toBeUndefined();
+
+      expect(
+        findSymbolBySecurityName({ securityNames, texts: ['DIMENSIONAL'] })
+      ).toBeUndefined();
+
+      expect(
+        findSymbolBySecurityName({ securityNames, texts: ['VTI'] })
+      ).toBeUndefined();
+    });
+
+    it('classifies a transaction which only names the security by its sign', () => {
+      expect(
+        classifyTransaction(
+          { amount: '12.34', payee: 'DIMENSIONAL US CORE EQUITY 2 ETF' },
+          securityNames
+        )
+      ).toEqual({ symbol: 'DFAC', type: 'SECURITY_CREDIT' });
+
+      expect(
+        classifyTransaction(
+          {
+            amount: '-500',
+            description: "DIMENSIONAL INT'L CORE EQUITY MARKET ETF",
+            payee: "DIMENSIONAL INT'L CORE EQUITY MARKET ETF"
+          },
+          securityNames
+        )
+      ).toEqual({ symbol: 'DFAI', type: 'SECURITY_DEBIT' });
+    });
+
+    it('reads no type from the words of a name', () => {
+      expect(
+        classifyTransaction(
+          { amount: '-300', payee: 'SCHWAB US DIVIDEND EQUITY ETF' },
+          securityNames
+        )
+      ).toEqual({ symbol: 'SCHD', type: 'SECURITY_DEBIT' });
+    });
+
+    it('reads the type from the words after a name', () => {
+      expect(
+        classifyTransaction(
+          {
+            amount: '-4.20',
+            payee: 'SCHWAB US DIVIDEND EQUITY ETF REINVESTMENT'
+          },
+          securityNames
+        )
+      ).toEqual({ symbol: 'SCHD', type: 'REINVEST' });
+    });
+
+    it('keeps the type which another field names', () => {
+      expect(
+        classifyTransaction(
+          {
+            amount: '4.20',
+            description: 'Qualified Dividend',
+            payee: 'Vanguard Total Stock Market ETF'
+          },
+          securityNames
+        )
+      ).toEqual({ symbol: 'VTI', type: 'DIVIDEND' });
+    });
+
+    it('leaves a transaction without a known name as it was', () => {
+      expect(
+        classifyTransaction(
+          { amount: '1.00', payee: 'Bank Interest' },
+          securityNames
+        )
+      ).toEqual({ symbol: undefined, type: 'INTEREST' });
+    });
+  });
+
+  describe('isDividendPayment', () => {
+    const dividends = [
+      { date: new Date('2024-03-20T00:00:00Z'), dividendPerShare: 0.5 }
+    ];
+
+    it('explains a payment by the dividend per share and the shares', () => {
+      expect(
+        isDividendPayment({
+          dividends,
+          amount: 5.1,
+          postedAt: new Date('2024-03-26T00:00:00Z'),
+          quantities: [0, 10]
+        })
+      ).toBe(true);
+    });
+
+    it('does not explain a payment of another amount or time', () => {
+      expect(
+        isDividendPayment({
+          dividends,
+          amount: 6,
+          postedAt: new Date('2024-03-26T00:00:00Z'),
+          quantities: [10]
+        })
+      ).toBe(false);
+
+      expect(
+        isDividendPayment({
+          dividends,
+          amount: 5,
+          postedAt: new Date('2024-03-19T00:00:00Z'),
+          quantities: [10]
+        })
+      ).toBe(false);
+
+      expect(
+        isDividendPayment({
+          dividends,
+          amount: 5,
+          postedAt: new Date('2024-06-01T00:00:00Z'),
+          quantities: [10]
+        })
+      ).toBe(false);
+    });
+  });
+
+  describe('getImpliedUnitPrice', () => {
+    it('gives the price of an amount near the market price', () => {
+      expect(
+        getImpliedUnitPrice({ amount: -210, quantity: 2, referencePrice: 100 })
+      ).toBe(105);
+
+      expect(
+        getImpliedUnitPrice({ amount: -300, quantity: 2, referencePrice: 100 })
+      ).toBeUndefined();
+
+      expect(
+        getImpliedUnitPrice({ amount: -210, quantity: 2 })
+      ).toBeUndefined();
     });
   });
 

@@ -75,6 +75,23 @@ account the summary then shows one of these fields set, or an `error`:
 | `suspiciousLiquidation` | Most positions vanished at once; the whole account is held back              |
 | `symbolsFailed`         | Symbols Ghostfolio refused to import; tried again on the next sync           |
 
+Schwab names only the security in a transaction, without a word such as
+dividend or buy, and without the symbol. The sync finds the symbol by the name
+of a held security and stages the transaction as `SECURITY_CREDIT` (money from
+the security) or `SECURITY_DEBIT` (money to it). A debit or credit dates and
+prices the purchase or sale which changed the share count, if its amount gives
+a price within 15% of the market price. A credit becomes a dividend only if the
+market data has a dividend of the symbol with an ex-date up to 45 days before
+the payment and an amount per share which explains the credit within 5%, and
+never while shares of the symbol are sold. These counters only inform, as the
+cash is right either way:
+
+| Field                      | Meaning                                                                                 |
+| -------------------------- | --------------------------------------------------------------------------------------- |
+| `creditsUnexplained`       | Credits of the last 45 days which no dividend explains, e.g. a capital gain             |
+| `dividendsWaiting`         | Dividends paid before the first activity of their position, kept for after a lot import |
+| `transactionsReclassified` | Staged transactions which got their symbol by the name of a security                    |
+
 A split that needs review stays `STAGED` and is counted on every run. Once it
 is booked by hand, or found to need nothing, set the `status` of its row in
 `PatSimplefinTransaction` to `RESOLVED`. A split whose share count already

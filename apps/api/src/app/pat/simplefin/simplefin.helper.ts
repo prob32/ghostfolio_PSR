@@ -2,9 +2,13 @@
  * Fork (prob32/ghostfolio_PSR): pure helpers of the SimpleFIN connector. They
  * hold no state and do no I/O, hence they are unit tested in isolation.
  */
+import { differenceInCalendarDays } from 'date-fns';
+
 import type {
   ClassifiedTransaction,
+  DividendPerShare,
   HoldingAdjustment,
+  SecurityName,
   SimplefinAccount,
   SimplefinHolding,
   SimplefinTransaction
@@ -126,13 +130,209 @@ const SYMBOL_IN_PARENTHESES_PATTERN = /\(([A-Z][A-Z0-9./-]{0,9})\)/;
  * states them unambiguously, otherwise the caller has to fall back to the
  * holdings.
  */
+/** Days from the ex-date of a dividend to its payment, which may be weeks */
+export const DIVIDEND_PAYMENT_DELAY_IN_DAYS = 45;
+
+/** Share of the expected amount by which a dividend payment may differ */
+const DIVIDEND_AMOUNT_TOLERANCE = 0.05;
+
+/** Share of the market price by which the price of a matched trade may differ */
+const TRADE_PRICE_TOLERANCE = 0.15;
+
+/** A shorter name matches the start of another only from this length on */
+const SECURITY_NAME_PREFIX_MINIMUM_LENGTH = 12;
+
+/**
+ * Uppercase, without dots and apostrophes (U.S. becomes US, INT'L becomes
+ * INTL) and with every other run of punctuation and space as one space
+ */
+export function normalizeSecurityName(name?: string) {
+  const normalized = (name ?? '')
+    .toUpperCase()
+    .replace(/[.'’]/g, '')
+    .replace(/[^A-Z0-9]+/g, ' ')
+    .trim();
+
+  return normalized.length >= 3 ? normalized : undefined;
+}
+
+export function getSecurityNames(holdings: SimplefinHolding[] = []) {
+  const securityNames: SecurityName[] = [];
+
+  for (const holding of holdings) {
+    const name = normalizeSecurityName(holding.description);
+    const symbol = normalizeSymbol(holding.symbol);
+
+    if (name && symbol) {
+      securityNames.push({ name, symbol });
+    }
+  }
+
+  return securityNames;
+}
+
+/**
+ * Schwab sends the name of the security as the payee, without the symbol: it
+ * gives the one symbol whose name matches. Since a name may be cut short, a
+ * long enough name which begins the other matches too. A text which matches
+ * the names of two symbols gives none.
+ */
+export function findSymbolBySecurityName({
+  securityNames,
+  texts
+}: {
+  securityNames: SecurityName[];
+  texts: (string | undefined)[];
+}) {
+  for (const text of texts) {
+    const match = matchSecurityName({ securityNames, text });
+
+    if (match !== undefined) {
+      return match?.symbol;
+    }
+  }
+
+  return undefined;
+}
+
+/**
+ * The symbol whose name a text matches, with the words of the text after the
+ * name; null if the text matches the names of two symbols
+ */
+function matchSecurityName({
+  securityNames,
+  text
+}: {
+  securityNames: SecurityName[];
+  text?: string;
+}) {
+  const normalizedText = normalizeSecurityName(text);
+
+  if (!normalizedText) {
+    return undefined;
+  }
+
+  let match: { rest: string; symbol: string };
+
+  for (const { name, symbol } of securityNames) {
+    const [shorter, longer] =
+      name.length <= normalizedText.length
+        ? [name, normalizedText]
+        : [normalizedText, name];
+
+    if (
+      shorter !== longer &&
+      (shorter.length < SECURITY_NAME_PREFIX_MINIMUM_LENGTH ||
+        !longer.startsWith(shorter))
+    ) {
+      continue;
+    }
+
+    if (match && match.symbol !== symbol) {
+      return null;
+    }
+
+    match = {
+      symbol,
+      rest:
+        longer === normalizedText
+          ? normalizedText.slice(shorter.length).trim()
+          : ''
+    };
+  }
+
+  return match;
+}
+
+/**
+ * Whether a credit is the payment of a dividend: the market data has a
+ * dividend of the symbol with an ex-date shortly before, and the amount is
+ * the dividend per share times one of the share counts
+ */
+export function isDividendPayment({
+  amount,
+  dividends,
+  postedAt,
+  quantities
+}: {
+  amount: number;
+  dividends: DividendPerShare[];
+  postedAt: Date;
+  quantities: number[];
+}) {
+  if (!(amount > 0)) {
+    return false;
+  }
+
+  return dividends.some(({ date, dividendPerShare }) => {
+    const days = differenceInCalendarDays(postedAt, date);
+
+    if (days < 0 || days > DIVIDEND_PAYMENT_DELAY_IN_DAYS) {
+      return false;
+    }
+
+    return quantities.some((quantity) => {
+      const expected = dividendPerShare * quantity;
+
+      return (
+        quantity > QUANTITY_TOLERANCE &&
+        expected > 0 &&
+        Math.abs(amount - expected) <= DIVIDEND_AMOUNT_TOLERANCE * expected
+      );
+    });
+  });
+}
+
+/**
+ * The unit price of a trade which only gives its amount, if it is close
+ * enough to the market price to belong to the change of the share count
+ */
+export function getImpliedUnitPrice({
+  amount,
+  quantity,
+  referencePrice
+}: {
+  amount: number;
+  quantity: number;
+  referencePrice?: number;
+}) {
+  if (!(quantity > QUANTITY_TOLERANCE) || !(referencePrice > 0)) {
+    return undefined;
+  }
+
+  const unitPrice = Math.abs(amount) / quantity;
+
+  return Math.abs(unitPrice - referencePrice) <=
+    TRADE_PRICE_TOLERANCE * referencePrice
+    ? unitPrice
+    : undefined;
+}
+
 export function classifyTransaction(
   transaction: Pick<
     SimplefinTransaction,
     'amount' | 'description' | 'memo' | 'payee'
-  >
+  >,
+  securityNames: SecurityName[] = []
 ): ClassifiedTransaction {
+  // A field which is the name of a held security names the symbol, and the
+  // words of the name (as in SCHWAB US DIVIDEND EQUITY) say nothing of the
+  // type: only the words after the name do
+  const securitySymbol = findSymbolBySecurityName({
+    securityNames,
+    texts: [transaction.payee, transaction.description]
+  });
+
   const text = [transaction.description, transaction.memo, transaction.payee]
+    .map((field) => {
+      if (!securitySymbol) {
+        return field;
+      }
+
+      const match = matchSecurityName({ securityNames, text: field });
+
+      return match?.symbol === securitySymbol ? match.rest : field;
+    })
     .filter(Boolean)
     .join(' ');
 
@@ -176,10 +376,24 @@ export function classifyTransaction(
 
   const symbolMatch = SYMBOL_IN_PARENTHESES_PATTERN.exec(text);
 
-  return {
-    type,
-    symbol: symbolMatch ? normalizeSymbol(symbolMatch[1]) : undefined
-  };
+  if (symbolMatch) {
+    return { type, symbol: normalizeSymbol(symbolMatch[1]) };
+  }
+
+  if (!securitySymbol) {
+    return { type, symbol: undefined };
+  }
+
+  // Without a word of the type, as Schwab sends it, only the sign says
+  // whether money came from the security or went to it
+  if (type === 'OTHER' && amount !== undefined && amount !== 0) {
+    return {
+      symbol: securitySymbol,
+      type: amount > 0 ? 'SECURITY_CREDIT' : 'SECURITY_DEBIT'
+    };
+  }
+
+  return { type, symbol: securitySymbol };
 }
 
 export interface AggregatedHolding {

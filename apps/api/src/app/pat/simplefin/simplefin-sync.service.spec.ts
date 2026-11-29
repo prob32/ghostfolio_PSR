@@ -121,13 +121,31 @@ function createService({
 
 /** Runs syncAccount for a live run against the given Ghostfolio positions */
 async function syncAccountLive({
+  credits = [],
   currentQuantities,
+  dividendsPerShare = [],
+  firstActivityDates = {},
   holdings
 }: {
+  credits?: { amount: number; id: string; postedAt: Date; symbol: string }[];
   currentQuantities: Record<string, number>;
+  dividendsPerShare?: { date: Date; dividendPerShare: number }[];
+  firstActivityDates?: Record<string, Date>;
   holdings?: unknown[];
 }) {
-  const { accountBalanceService, service } = createService();
+  const { accountBalanceService, prismaService, service } = createService();
+
+  prismaService.patSimplefinTransaction.findMany.mockImplementation(
+    ({ where }) => {
+      return Promise.resolve(where.type === 'SECURITY_CREDIT' ? credits : []);
+    }
+  );
+  jest
+    .spyOn(service as any, 'getDividendsPerShare')
+    .mockResolvedValue(dividendsPerShare);
+  jest
+    .spyOn(service as any, 'getFirstActivityDates')
+    .mockResolvedValue(firstActivityDates);
 
   jest.spyOn(service as any, 'getOrCreateAccount').mockResolvedValue({
     accountId: 'account',
@@ -150,14 +168,23 @@ async function syncAccountLive({
       });
     });
 
+  const importActivities = jest.spyOn(service as any, 'importActivities');
+
   const summary = await (service as any).syncAccount({
     isDryRun: false,
     simplefinAccount: { ...schwabAccount('1'), balance: '1000', holdings },
     user: { id: 'user' }
   });
 
-  return { accountBalanceService, summary };
+  const activities: any[] = importActivities.mock.calls[0]?.[0]
+    ? (importActivities.mock.calls[0][0] as any).activitiesDto
+    : [];
+
+  return { accountBalanceService, activities, prismaService, summary };
 }
+
+/** 2023-11-14, the date of the balance of schwabAccount */
+const balanceDate = new Date(1_700_000_000 * 1000);
 
 const schwabAccount = (id: string) => {
   return {
@@ -407,6 +434,155 @@ describe('SimplefinSyncService', () => {
     expect(accountId).toBe(links.get('1').accountId);
     expect(createAccount.mock.calls[0][0].data.id).toBe(accountId);
     expect(createAccount.mock.calls[1][0].data.id).toBe(accountId);
+  });
+
+  describe('credits which only name the security', () => {
+    const holdings = [{ market_value: '1000', shares: '10', symbol: 'VTI' }];
+
+    const credit = {
+      amount: 8.5,
+      id: 'credit',
+      postedAt: new Date('2023-11-10T00:00:00Z'),
+      symbol: 'VTI'
+    };
+
+    it('books a credit as a dividend when the market data explains it', async () => {
+      const { activities, summary } = await syncAccountLive({
+        holdings,
+        credits: [credit],
+        currentQuantities: { VTI: 10 },
+        dividendsPerShare: [
+          { date: new Date('2023-11-06T00:00:00Z'), dividendPerShare: 0.85 }
+        ],
+        firstActivityDates: { VTI: new Date('2023-01-03T00:00:00Z') }
+      });
+
+      expect(summary.dividends).toBe(1);
+      expect(activities).toEqual([
+        expect.objectContaining({
+          comment: expect.stringMatching(
+            /^SimpleFIN: dividend \([0-9a-f]{8}\)$/
+          ),
+          symbol: 'VTI',
+          type: 'DIVIDEND',
+          unitPrice: 8.5
+        })
+      ]);
+    });
+
+    it('leaves a credit which the market data does not explain', async () => {
+      const { activities, summary } = await syncAccountLive({
+        holdings,
+        credits: [{ ...credit, amount: 120 }],
+        currentQuantities: { VTI: 10 },
+        dividendsPerShare: [
+          { date: new Date('2023-11-06T00:00:00Z'), dividendPerShare: 0.85 }
+        ],
+        firstActivityDates: { VTI: new Date('2023-01-03T00:00:00Z') }
+      });
+
+      expect(summary.dividends).toBe(0);
+      expect(summary.creditsUnexplained).toBe(1);
+      expect(activities).toEqual([]);
+    });
+
+    it('waits with a dividend paid before the first activity', async () => {
+      const { activities, summary } = await syncAccountLive({
+        holdings,
+        credits: [credit],
+        currentQuantities: { VTI: 10 },
+        dividendsPerShare: [
+          { date: new Date('2023-11-06T00:00:00Z'), dividendPerShare: 0.85 }
+        ],
+        firstActivityDates: { VTI: balanceDate }
+      });
+
+      expect(summary.dividendsWaiting).toBe(1);
+      expect(activities).toEqual([]);
+    });
+
+    it('never books a credit as a dividend while shares are sold', async () => {
+      const { summary } = await syncAccountLive({
+        credits: [credit],
+        currentQuantities: { VTI: 10, VXUS: 1, VEA: 1, VWO: 1 },
+        dividendsPerShare: [
+          { date: new Date('2023-11-06T00:00:00Z'), dividendPerShare: 0.85 }
+        ],
+        firstActivityDates: { VTI: new Date('2023-01-03T00:00:00Z') },
+        holdings: [
+          { market_value: '500', shares: '5', symbol: 'VTI' },
+          { market_value: '1', shares: '1', symbol: 'VXUS' },
+          { market_value: '1', shares: '1', symbol: 'VEA' },
+          { market_value: '1', shares: '1', symbol: 'VWO' }
+        ]
+      });
+
+      expect(summary.sells).toBe(1);
+      expect(summary.dividends).toBe(0);
+    });
+  });
+
+  describe('findMatchingTrade', () => {
+    const adjustment = {
+      currentQuantity: 10,
+      quantity: 2,
+      symbol: 'VTI',
+      targetQuantity: 12,
+      type: 'BUY',
+      unitPrice: 100
+    };
+
+    it('takes the date and price of a debit which only names the security', async () => {
+      const { prismaService, service } = createService();
+
+      prismaService.patSimplefinTransaction.findMany.mockResolvedValue([
+        {
+          amount: -150,
+          id: 'far',
+          postedAt: new Date('2023-11-09T00:00:00Z'),
+          type: 'SECURITY_DEBIT'
+        },
+        {
+          amount: -204,
+          id: 'near',
+          postedAt: new Date('2023-11-08T00:00:00Z'),
+          type: 'SECURITY_DEBIT'
+        }
+      ]);
+
+      await expect(
+        (service as any).findMatchingTrade({
+          adjustment,
+          balanceDate,
+          simplefinAccountId: '1'
+        })
+      ).resolves.toEqual({
+        id: 'near',
+        postedAt: new Date('2023-11-08T00:00:00Z'),
+        unitPrice: 102
+      });
+    });
+
+    it('matches no debit whose price is far from the market price', async () => {
+      const { prismaService, service } = createService();
+
+      prismaService.patSimplefinTransaction.findMany.mockResolvedValue([
+        {
+          amount: -1000,
+          id: 'far',
+          postedAt: new Date('2023-11-09T00:00:00Z'),
+          type: 'SECURITY_DEBIT'
+        }
+      ]);
+
+      await expect(
+        (service as any).findMatchingTrade({
+          adjustment,
+          balanceDate,
+          simplefinAccountId: '1'
+        })
+      ).resolves.toBeUndefined();
+    });
   });
 
   describe('onApplicationBootstrap', () => {
