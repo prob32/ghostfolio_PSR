@@ -17,6 +17,11 @@ runs on a private server that only the tailnet can reach.
   sectors, countries and top holdings of a fund, and price history with
   return, volatility, drawdown and dividends. They read public market data
   through Ghostfolio's data providers and store nothing.
+- **Fund look-through** (`apps/api/src/app/pat/fund-look-through`): Yahoo
+  knows no countries of many ETFs, e.g. those of Dimensional, which leaves
+  the regions of the portfolio mostly unknown. Once a month it reads the
+  latest N-PORT filing of each held fund at the SEC and writes the countries
+  and the 100 largest holdings into the asset profile overrides.
 - **Image build** (`.github/workflows/pat-docker-image.yml`): every push to
   `pat` publishes `ghcr.io/prob32/ghostfolio_psr:pat`. The server only pulls
   the image and never builds it.
@@ -97,8 +102,34 @@ is booked by hand, or found to need nothing, set the `status` of its row in
 `PatSimplefinTransaction` to `RESOLVED`. A split whose share count already
 matches is retired on its own 3 days after it posts.
 
+## Configuration of the fund look-through
+
+| Variable                 | Default       | Meaning                                                                                                                                   |
+| ------------------------ | ------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
+| `SEC_USER_AGENT`         | (unset: off)  | Name and contact which the SEC asks every client to send, e.g. `ghostfolio-psr contact@example.com`. Keep it in the server's environment. |
+| `FUND_LOOK_THROUGH_CRON` | `30 12 5 * *` | Cron expression (UTC) of the monthly refresh. On startup it also runs, 2 minutes later, if the last refresh is older than 25 days.        |
+
+- It covers the funds with activities whose asset sub class is ETF or mutual
+  fund and whose data source is Yahoo. A fund missing from the SEC's list of
+  tickers is matched by the tickers of the classes in the filing headers.
+- A country weighs the share of the long holdings with that country, without
+  derivatives and short-term investment vehicles. A holding weighs its share
+  of the net assets.
+- It never replaces an override made by hand. It writes an override only
+  when it is empty or still holds exactly what it wrote the last time, which
+  it knows by a hash in `PatFundLookThrough`. To hand a fund back to it,
+  clear the countries and holdings of the override.
+- It reads the large filing of a fund only when a newer one is out, and stays
+  at 4 requests a second or less, under the SEC's limit of 10.
+- `GET /api/v1/pat/fund-look-through/status` shows the last result per fund
+  and `POST /api/v1/pat/fund-look-through/refresh` runs it now, both for
+  admins only.
+
 ## Safety
 
 - The connector only issues `GET /accounts`, which cannot move money, and
   never logs the access URL.
 - Nothing in the fork can place a trade.
+- The fund look-through only reads public data of `data.sec.gov` and
+  `www.sec.gov`. It refuses any other host and sends nothing about the
+  portfolio.

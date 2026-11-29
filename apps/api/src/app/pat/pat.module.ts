@@ -5,10 +5,11 @@
  */
 import { Module } from '@nestjs/common';
 
+import { PatFundLookThroughModule } from './fund-look-through/fund-look-through.module';
 import { PatMarketModule } from './market/market.module';
 import { PatSimplefinModule } from './simplefin/simplefin.module';
 
 @Module({
-  imports: [PatMarketModule, PatSimplefinModule]
+  imports: [PatFundLookThroughModule, PatMarketModule, PatSimplefinModule]
 })
 export class PatModule {}
