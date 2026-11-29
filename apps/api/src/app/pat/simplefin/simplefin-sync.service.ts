@@ -60,6 +60,7 @@ import { SchedulerRegistry } from '@nestjs/schedule';
 import { DataSource, Prisma, Type } from '@prisma/client';
 import { CronJob } from 'cron';
 import { format, subDays } from 'date-fns';
+import { randomUUID } from 'node:crypto';
 
 import { SimplefinClientService } from './simplefin-client.service';
 import { getSimplefinConfig, SimplefinConfig } from './simplefin.config';
@@ -114,6 +115,8 @@ export interface SimplefinAccountSummary {
   /** New positions without a cost basis, market value or quote */
   buysWithoutPrice: number;
   cashBalanceKnown: boolean;
+  /** The cash balance was not written, as the holdings could not be trusted */
+  cashHeldBack: boolean;
   dividends: number;
   /** Why the account could not be synced, every digit masked */
   error?: string;
@@ -153,6 +156,7 @@ function getEmptyAccountSummary(): SimplefinAccountSummary {
     buys: 0,
     buysWithoutPrice: 0,
     cashBalanceKnown: false,
+    cashHeldBack: false,
     dividends: 0,
     holdingsProvided: false,
     holdingsReported: 0,
@@ -187,25 +191,44 @@ export class SimplefinSyncService implements OnApplicationBootstrap {
     private readonly userService: UserService
   ) {}
 
-  public onApplicationBootstrap() {
-    const config = getSimplefinConfig();
+  public async onApplicationBootstrap() {
+    let config: SimplefinConfig;
+
+    try {
+      config = getSimplefinConfig();
+    } catch (error) {
+      // A mistake in the configuration of the fork must not stop Ghostfolio
+      this.logger.error(`Sync is off: ${(error as Error)?.message ?? error}`);
+
+      return;
+    }
 
     if (!config.enabled) {
       return;
     }
 
+    await this.failInterruptedRuns();
+
     // Registered here and not with @Cron, whose expression would be read
     // when the class is loaded, before the configuration of .env is
-    const job = CronJob.from({
-      cronTime: config.cron,
-      onTick: () => {
-        void this.runConfiguredSync('cron');
-      },
-      timeZone: 'UTC'
-    });
+    try {
+      const job = CronJob.from({
+        cronTime: config.cron,
+        onTick: () => {
+          void this.runConfiguredSync('cron');
+        },
+        timeZone: 'UTC'
+      });
 
-    this.schedulerRegistry.addCronJob(SIMPLEFIN_CRON_JOB_NAME, job);
-    job.start();
+      this.schedulerRegistry.addCronJob(SIMPLEFIN_CRON_JOB_NAME, job);
+      job.start();
+    } catch (error) {
+      this.logger.error(
+        `Sync is off, SIMPLEFIN_CRON is invalid: ${(error as Error)?.message ?? error}`
+      );
+
+      return;
+    }
 
     if (!config.syncOnStartup) {
       return;
@@ -375,6 +398,7 @@ export class SimplefinSyncService implements OnApplicationBootstrap {
           hasProblems ||
           Boolean(accountSummary.error) ||
           accountSummary.buysWithoutPrice > 0 ||
+          accountSummary.cashHeldBack ||
           accountSummary.holdingsUnusable > 0 ||
           accountSummary.suspiciousLiquidation ||
           accountSummary.sellsWithoutPrice > 0 ||
@@ -406,14 +430,35 @@ export class SimplefinSyncService implements OnApplicationBootstrap {
     }
   }
 
-  private async runConfiguredSync(trigger: SimplefinSyncTrigger) {
-    const config = getSimplefinConfig();
-
-    if (!config.enabled) {
-      return;
-    }
-
+  /**
+   * A run which is still RUNNING when the application starts was cut off by
+   * a restart, as only one process syncs
+   */
+  private async failInterruptedRuns() {
     try {
+      await this.prismaService.patSimplefinSyncRun.updateMany({
+        data: {
+          error: 'Interrupted by a restart',
+          finishedAt: new Date(),
+          status: 'FAILED'
+        },
+        where: { status: 'RUNNING' }
+      });
+    } catch (error) {
+      this.logger.warn(
+        `Could not close interrupted runs: ${(error as Error)?.message ?? error}`
+      );
+    }
+  }
+
+  private async runConfiguredSync(trigger: SimplefinSyncTrigger) {
+    try {
+      const config = getSimplefinConfig();
+
+      if (!config.enabled) {
+        return;
+      }
+
       await this.sync({ trigger, dryRun: config.dryRun });
     } catch (error) {
       this.logger.error(
@@ -444,15 +489,6 @@ export class SimplefinSyncService implements OnApplicationBootstrap {
 
     const cashBalance = getCashBalance(simplefinAccount);
 
-    if (!isDryRun && accountId && cashBalance !== undefined) {
-      await this.accountBalanceService.createOrUpdateAccountBalance({
-        accountId,
-        balance: cashBalance,
-        date: format(balanceDate, DATE_FORMAT),
-        userId: user.id
-      });
-    }
-
     const { transactionsByType, transactionsNew } =
       await this.stageTransactions(simplefinAccount);
 
@@ -478,14 +514,24 @@ export class SimplefinSyncService implements OnApplicationBootstrap {
     // Without a holdings list there is nothing to reconcile against: an
     // account which reports none must not be read as "sold everything"
     if (summary.holdingsProvided && simplefinAccount.holdings.length > 0) {
-      const { holdings, unusable } = aggregateHoldings(
+      const { holdings, unusable, unusableSymbols } = aggregateHoldings(
         simplefinAccount.holdings
       );
 
       summary.holdingsReported = holdings.length;
       summary.holdingsUnusable = unusable.length;
 
-      adjustments = getHoldingAdjustments({ currentQuantities, holdings });
+      // A symbol with a lot which lacks its share count is left as it is,
+      // instead of being read as (partly) sold
+      for (const symbol of unusableSymbols) {
+        heldBackSymbols.add(symbol);
+      }
+
+      adjustments = getHoldingAdjustments({
+        currentQuantities,
+        holdings,
+        ignoredSymbols: unusableSymbols
+      });
 
       if (isSuspiciousLiquidation({ adjustments, currentQuantities })) {
         summary.suspiciousLiquidation = true;
@@ -536,6 +582,32 @@ export class SimplefinSyncService implements OnApplicationBootstrap {
 
       adjustments = adjustmentsWithSplits;
       summary.splitsNeedingReview = splitsNeedingReview;
+    }
+
+    // The cash is the balance minus the holdings, so it is only as good as
+    // the holdings: without a holdings list while Ghostfolio holds positions,
+    // or with holdings which look wrong, it would count the positions twice
+    const hasPositions = Object.values(currentQuantities).some((quantity) => {
+      return quantity > QUANTITY_TOLERANCE;
+    });
+
+    summary.cashHeldBack =
+      cashBalance !== undefined &&
+      (summary.suspiciousLiquidation ||
+        (summary.holdingsReported === 0 && hasPositions));
+
+    if (
+      !isDryRun &&
+      accountId &&
+      cashBalance !== undefined &&
+      !summary.cashHeldBack
+    ) {
+      await this.accountBalanceService.createOrUpdateAccountBalance({
+        accountId,
+        balance: cashBalance,
+        date: format(balanceDate, DATE_FORMAT),
+        userId: user.id
+      });
     }
 
     await this.addMissingPrices(adjustments);
@@ -764,22 +836,28 @@ export class SimplefinSyncService implements OnApplicationBootstrap {
       return { linkedAccount: 'would-create' };
     }
 
+    // The link is written before the account, with the id the account will
+    // get, so that a sync which is cut off in between creates the same
+    // account the next time instead of a second one
+    const newAccountId = link?.accountId ?? randomUUID();
+
+    await this.prismaService.patSimplefinAccount.upsert({
+      create: { ...linkData, accountId: newAccountId, id: simplefinAccount.id },
+      update: { ...linkData, accountId: newAccountId },
+      where: { id: simplefinAccount.id }
+    });
+
     // The name stays editable in Ghostfolio: later syncs do not overwrite it
     const account = await this.accountService.createAccount({
       userId,
       data: {
         comment: 'Synced from SimpleFIN',
         currency: simplefinAccount.currency || 'USD',
+        id: newAccountId,
         name: simplefinAccount.name,
         platform: platformId ? { connect: { id: platformId } } : undefined,
         user: { connect: { id: userId } }
       }
-    });
-
-    await this.prismaService.patSimplefinAccount.upsert({
-      create: { ...linkData, accountId: account.id, id: simplefinAccount.id },
-      update: { ...linkData, accountId: account.id },
-      where: { id: simplefinAccount.id }
     });
 
     return { accountId: account.id, linkedAccount: 'created' };

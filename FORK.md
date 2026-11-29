@@ -67,6 +67,7 @@ account the summary then shows one of these fields set, or an `error`:
 
 | Field                   | Meaning                                                                      |
 | ----------------------- | ---------------------------------------------------------------------------- |
+| `cashHeldBack`          | The holdings are missing or look wrong, so the cash was left as it was       |
 | `buysWithoutPrice`      | Shares to add without a price; held back until a trade or cost basis has one |
 | `sellsWithoutPrice`     | Shares to remove without a price; held back the same way                     |
 | `holdingsUnusable`      | Holdings without a symbol or share count; their value stays in the cash      |

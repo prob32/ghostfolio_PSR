@@ -196,10 +196,18 @@ export interface AggregatedHolding {
 export function aggregateHoldings(holdings: SimplefinHolding[] = []) {
   const bySymbol = new Map<string, AggregatedHolding>();
   const unusable: SimplefinHolding[] = [];
+  const unusableSymbols = new Set<string>();
 
   for (const holding of holdings) {
     if (!isUsableHolding(holding)) {
       unusable.push(holding);
+
+      const unusableSymbol = normalizeSymbol(holding.symbol);
+
+      if (unusableSymbol) {
+        unusableSymbols.add(unusableSymbol);
+      }
+
       continue;
     }
 
@@ -218,7 +226,11 @@ export function aggregateHoldings(holdings: SimplefinHolding[] = []) {
     });
   }
 
-  return { holdings: [...bySymbol.values()], unusable };
+  for (const symbol of unusableSymbols) {
+    bySymbol.delete(symbol);
+  }
+
+  return { holdings: [...bySymbol.values()], unusable, unusableSymbols };
 }
 
 function addOptional(
@@ -288,13 +300,16 @@ export function roundCurrency(value: number) {
  */
 export function getHoldingAdjustments({
   currentQuantities,
-  holdings
+  holdings,
+  ignoredSymbols = new Set()
 }: {
   currentQuantities: Record<string, number>;
   holdings: AggregatedHolding[];
+  /** Symbols which are reported, but whose share count is unknown */
+  ignoredSymbols?: Set<string>;
 }): HoldingAdjustment[] {
   const adjustments: HoldingAdjustment[] = [];
-  const reportedSymbols = new Set<string>();
+  const reportedSymbols = new Set<string>(ignoredSymbols);
 
   for (const { costBasis, marketValue, shares, symbol } of holdings) {
     reportedSymbols.add(symbol);
@@ -351,7 +366,7 @@ export function getHoldingAdjustments({
 
 /**
  * Guards against a sync which would empty the portfolio because SimpleFIN
- * returned an incomplete set of holdings for a day: more than half of the
+ * returned an incomplete set of holdings for a day: half or more of the
  * held symbols sold in full is treated as bad data, not as trades.
  */
 export function isSuspiciousLiquidation({
@@ -373,7 +388,7 @@ export function isSuspiciousLiquidation({
     return type === 'SELL' && targetQuantity <= QUANTITY_TOLERANCE;
   }).length;
 
-  return fullSales / heldSymbols > 0.5;
+  return fullSales / heldSymbols >= 0.5;
 }
 
 /**

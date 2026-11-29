@@ -223,6 +223,20 @@ describe('SimpleFIN helper', () => {
       ]);
       expect(unusable).toHaveLength(1);
     });
+
+    it('drops a symbol of which a lot lacks its share count', () => {
+      const { holdings, unusable, unusableSymbols } = aggregateHoldings([
+        { market_value: '150', shares: '1', symbol: 'VTI' },
+        { market_value: '300', symbol: 'VTI' },
+        { market_value: '50', shares: '5', symbol: 'VXUS' }
+      ]);
+
+      expect(holdings).toEqual([
+        { costBasis: undefined, marketValue: 50, shares: 5, symbol: 'VXUS' }
+      ]);
+      expect(unusable).toHaveLength(1);
+      expect(unusableSymbols).toEqual(new Set(['VTI']));
+    });
   });
 
   describe('getCashBalance', () => {
@@ -265,6 +279,16 @@ describe('SimpleFIN helper', () => {
   });
 
   describe('getHoldingAdjustments', () => {
+    it('leaves a symbol alone whose share count is unknown', () => {
+      expect(
+        getHoldingAdjustments({
+          currentQuantities: { VTI: 10, VXUS: 5 },
+          holdings: [{ shares: 5, symbol: 'VXUS' }],
+          ignoredSymbols: new Set(['VTI'])
+        })
+      ).toEqual([]);
+    });
+
     it('opens a new position at the cost basis', () => {
       expect(
         getHoldingAdjustments({
@@ -367,6 +391,23 @@ describe('SimpleFIN helper', () => {
           })
         })
       ).toBe(false);
+    });
+
+    it('flags half of the portfolio sold in full', () => {
+      const currentQuantities = { A: 1, B: 1, C: 1, D: 1 };
+
+      expect(
+        isSuspiciousLiquidation({
+          currentQuantities,
+          adjustments: getHoldingAdjustments({
+            currentQuantities,
+            holdings: [
+              { shares: 1, symbol: 'A' },
+              { shares: 1, symbol: 'B' }
+            ]
+          })
+        })
+      ).toBe(true);
     });
   });
 

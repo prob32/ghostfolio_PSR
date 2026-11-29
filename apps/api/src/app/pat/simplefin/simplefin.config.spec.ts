@@ -26,4 +26,12 @@ describe('getSimplefinConfig', () => {
       organizations: []
     });
   });
+
+  it('throws on an invalid value instead of ending the process', () => {
+    expect(() => {
+      return getSimplefinConfig({ SIMPLEFIN_LOOKBACK_DAYS: 'secret-value' });
+    }).toThrow(
+      'Invalid configuration of the SimpleFIN connector: SIMPLEFIN_LOOKBACK_DAYS'
+    );
+  });
 });

@@ -62,11 +62,20 @@ function createService({
 } = {}) {
   const calls: string[] = [];
 
+  const accountBalanceService = {
+    createOrUpdateAccountBalance: jest.fn().mockResolvedValue(undefined)
+  };
+
   const prismaService = {
+    patSimplefinTransaction: {
+      findMany: jest.fn().mockResolvedValue([]),
+      updateMany: jest.fn().mockResolvedValue({ count: 0 })
+    },
     patSimplefinSyncRun: {
       aggregate: jest.fn().mockResolvedValue({ _sum: { requestCount: 0 } }),
       create: jest.fn().mockResolvedValue({ id: 'run' }),
       findFirst: jest.fn().mockResolvedValue(null),
+      updateMany: jest.fn().mockResolvedValue({ count: 0 }),
       update: jest.fn().mockImplementation(({ data }) => {
         calls.push(`update:${Object.keys(data).sort().join(',')}`);
 
@@ -75,6 +84,8 @@ function createService({
     },
     platform: {}
   };
+
+  const schedulerRegistry = { addCronJob: jest.fn() };
 
   const simplefinClientService = {
     getAccounts:
@@ -87,18 +98,65 @@ function createService({
   };
 
   const service = new SimplefinSyncService(
-    undefined,
+    accountBalanceService as any,
     undefined,
     undefined,
     undefined,
     undefined,
     prismaService as any,
-    undefined,
+    schedulerRegistry as any,
     simplefinClientService as any,
     { user: jest.fn().mockResolvedValue({ id: 'user' }) } as any
   );
 
-  return { calls, prismaService, service, simplefinClientService };
+  return {
+    accountBalanceService,
+    calls,
+    prismaService,
+    schedulerRegistry,
+    service,
+    simplefinClientService
+  };
+}
+
+/** Runs syncAccount for a live run against the given Ghostfolio positions */
+async function syncAccountLive({
+  currentQuantities,
+  holdings
+}: {
+  currentQuantities: Record<string, number>;
+  holdings?: unknown[];
+}) {
+  const { accountBalanceService, service } = createService();
+
+  jest.spyOn(service as any, 'getOrCreateAccount').mockResolvedValue({
+    accountId: 'account',
+    linkedAccount: 'existing'
+  });
+  jest
+    .spyOn(service as any, 'getCurrentQuantities')
+    .mockResolvedValue(currentQuantities);
+  jest
+    .spyOn(service as any, 'stageTransactions')
+    .mockResolvedValue({ transactionsByType: {}, transactionsNew: 0 });
+  jest.spyOn(service as any, 'addMissingPrices').mockResolvedValue(undefined);
+  jest.spyOn(service as any, 'findMatchingTrade').mockResolvedValue(undefined);
+  jest
+    .spyOn(service as any, 'importActivities')
+    .mockImplementation(({ activitiesDto }: { activitiesDto: unknown[] }) => {
+      return Promise.resolve({
+        failedSymbols: new Set(),
+        importedCount: activitiesDto.length
+      });
+    });
+
+  const summary = await (service as any).syncAccount({
+    isDryRun: false,
+    simplefinAccount: { ...schwabAccount('1'), balance: '1000', holdings },
+    user: { id: 'user' }
+  });
+
+  return { accountBalanceService, summary };
 }
 
 const schwabAccount = (id: string) => {
@@ -248,6 +306,152 @@ describe('SimplefinSyncService', () => {
     expect(result).toEqual({
       failedSymbols: new Set(['BAD']),
       importedCount: 3
+    });
+  });
+
+  it('writes the cash when the holdings are complete', async () => {
+    const { accountBalanceService, summary } = await syncAccountLive({
+      currentQuantities: { VTI: 4 },
+      holdings: [{ market_value: '400', shares: '4', symbol: 'VTI' }]
+    });
+
+    expect(summary.cashHeldBack).toBe(false);
+    expect(
+      accountBalanceService.createOrUpdateAccountBalance
+    ).toHaveBeenCalledWith(expect.objectContaining({ balance: 600 }));
+  });
+
+  it('holds back the cash without holdings while positions are held', async () => {
+    for (const holdings of [undefined, []]) {
+      const { accountBalanceService, summary } = await syncAccountLive({
+        holdings,
+        currentQuantities: { VTI: 4 }
+      });
+
+      expect(summary.cashHeldBack).toBe(true);
+      expect(
+        accountBalanceService.createOrUpdateAccountBalance
+      ).not.toHaveBeenCalled();
+    }
+  });
+
+  it('holds back the cash of a suspicious liquidation', async () => {
+    const { accountBalanceService, summary } = await syncAccountLive({
+      currentQuantities: { VTI: 4, VXUS: 5 },
+      holdings: [{ market_value: '400', shares: '4', symbol: 'VTI' }]
+    });
+
+    expect(summary.suspiciousLiquidation).toBe(true);
+    expect(summary.cashHeldBack).toBe(true);
+    expect(
+      accountBalanceService.createOrUpdateAccountBalance
+    ).not.toHaveBeenCalled();
+  });
+
+  it('writes the cash of an account which holds nothing yet', async () => {
+    const { accountBalanceService, summary } = await syncAccountLive({
+      currentQuantities: {},
+      holdings: []
+    });
+
+    expect(summary.cashHeldBack).toBe(false);
+    expect(
+      accountBalanceService.createOrUpdateAccountBalance
+    ).toHaveBeenCalledWith(expect.objectContaining({ balance: 1000 }));
+  });
+
+  it('creates the same account again after a sync was cut off', async () => {
+    const { prismaService, service } = createService();
+
+    const links = new Map<string, { accountId: string }>();
+
+    Object.assign(prismaService, {
+      patSimplefinAccount: {
+        findUnique: jest.fn().mockImplementation(({ where }) => {
+          return Promise.resolve(links.get(where.id) ?? null);
+        }),
+        upsert: jest.fn().mockImplementation(({ create, where }) => {
+          links.set(where.id, { accountId: create.accountId });
+
+          return Promise.resolve(create);
+        })
+      }
+    });
+
+    const createAccount = jest
+      .fn()
+      .mockRejectedValueOnce(new Error('cut off'))
+      .mockImplementation(({ data }) => {
+        return Promise.resolve({ id: data.id });
+      });
+
+    Object.assign(service, {
+      accountService: {
+        account: jest.fn().mockResolvedValue(null),
+        createAccount
+      }
+    });
+
+    const parameters = {
+      isDryRun: false,
+      simplefinAccount: schwabAccount('1'),
+      userId: 'user'
+    };
+
+    await expect(
+      (service as any).getOrCreateAccount(parameters)
+    ).rejects.toThrow('cut off');
+
+    const { accountId } = await (service as any).getOrCreateAccount(parameters);
+
+    expect(accountId).toBe(links.get('1').accountId);
+    expect(createAccount.mock.calls[0][0].data.id).toBe(accountId);
+    expect(createAccount.mock.calls[1][0].data.id).toBe(accountId);
+  });
+
+  describe('onApplicationBootstrap', () => {
+    it('registers the daily job and closes interrupted runs', async () => {
+      process.env.SIMPLEFIN_ENABLED = 'true';
+
+      const { prismaService, schedulerRegistry, service } = createService();
+
+      await service.onApplicationBootstrap();
+
+      expect(prismaService.patSimplefinSyncRun.updateMany).toHaveBeenCalledWith(
+        expect.objectContaining({ where: { status: 'RUNNING' } })
+      );
+      expect(schedulerRegistry.addCronJob).toHaveBeenCalledTimes(1);
+
+      schedulerRegistry.addCronJob.mock.calls[0][1].stop();
+    });
+
+    it('does nothing while the connector is off', async () => {
+      const { prismaService, schedulerRegistry, service } = createService();
+
+      await service.onApplicationBootstrap();
+
+      expect(
+        prismaService.patSimplefinSyncRun.updateMany
+      ).not.toHaveBeenCalled();
+      expect(schedulerRegistry.addCronJob).not.toHaveBeenCalled();
+    });
+
+    it('keeps Ghostfolio running with an invalid configuration', async () => {
+      for (const variables of [
+        { SIMPLEFIN_CRON: 'not a cron', SIMPLEFIN_ENABLED: 'true' },
+        { SIMPLEFIN_ENABLED: 'maybe' }
+      ]) {
+        Object.assign(process.env, variables);
+
+        const { schedulerRegistry, service } = createService();
+
+        jest.spyOn((service as any).logger, 'error').mockImplementation();
+
+        await expect(service.onApplicationBootstrap()).resolves.toBeUndefined();
+        expect(schedulerRegistry.addCronJob).not.toHaveBeenCalled();
+
+        delete process.env.SIMPLEFIN_CRON;
+      }
     });
   });
 
