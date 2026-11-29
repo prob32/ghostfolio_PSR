@@ -79,6 +79,21 @@ export function parseAccessUrl(accessUrl: string) {
   };
 }
 
+const MASKED_TEXT_MAX_LENGTH = 200;
+
+/**
+ * Makes a text of SimpleFIN, for example an account name or a notice of the
+ * bridge, safe to store: every digit becomes a dot, hence neither an account
+ * number nor an amount remains, and the text is cut to a sane length.
+ */
+export function maskDigits(text?: string | null) {
+  return (text ?? '')
+    .replace(/\d/g, '•')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, MASKED_TEXT_MAX_LENGTH);
+}
+
 export function parseNumber(value?: number | string | null) {
   if (value === undefined || value === null || value === '') {
     return undefined;

@@ -6,6 +6,7 @@ import {
   getHoldingAdjustments,
   isAccountIncluded,
   isSuspiciousLiquidation,
+  maskDigits,
   normalizeSymbol,
   parseAccessUrl,
   parseNumber
@@ -38,6 +39,28 @@ describe('SimpleFIN helper', () => {
       expect(() => {
         parseAccessUrl('not a url');
       }).toThrow();
+    });
+  });
+
+  describe('maskDigits', () => {
+    it('masks every digit, so that no account number or amount remains', () => {
+      expect(maskDigits('Individual ...312 (312)')).toBe(
+        'Individual ...••• (•••)'
+      );
+      expect(maskDigits('Balance of $1,234.56 is stale')).toBe(
+        'Balance of $•,•••.•• is stale'
+      );
+    });
+
+    it('collapses whitespace and shortens long texts', () => {
+      expect(maskDigits('  Connection \n needs   attention ')).toBe(
+        'Connection needs attention'
+      );
+      expect(maskDigits('x'.repeat(300))).toHaveLength(200);
+    });
+
+    it('gives an empty text for a missing value', () => {
+      expect(maskDigits(undefined)).toBe('');
     });
   });
 

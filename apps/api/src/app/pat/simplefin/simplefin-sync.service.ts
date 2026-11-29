@@ -18,7 +18,8 @@
  *
  * In dry-run mode it fetches and classifies, but writes nothing to the
  * portfolio: it records what it would do as counts in PatSimplefinSyncRun.
- * The summary holds counts only, never amounts, names or account numbers.
+ * The summary holds counts, plus account names and notices of the bridge
+ * with every digit masked: never amounts or account numbers.
  */
 import { AccountBalanceService } from '@ghostfolio/api/services/account-balance/account-balance.service';
 import { AccountService } from '@ghostfolio/api/services/account/account.service';
@@ -50,6 +51,7 @@ import {
   getHoldingAdjustments,
   isAccountIncluded,
   isSuspiciousLiquidation,
+  maskDigits,
   parseNumber,
   QUANTITY_TOLERANCE
 } from './simplefin.helper';
@@ -82,6 +84,8 @@ export type SimplefinSyncTrigger = 'cron' | 'manual' | 'startup';
 export interface SimplefinAccountSummary {
   activitiesImported: number;
   activitiesPlanned: number;
+  /** Name of the SimpleFIN account, every digit masked */
+  accountName: string;
   buys: number;
   cashBalanceKnown: boolean;
   dividends: number;
@@ -104,7 +108,12 @@ export interface SimplefinSyncSummary {
   /** Accounts of other organizations or with an excluded name */
   accountsSkipped: number;
   bridgeErrors: number;
+  /** Notices of the bridge, every digit masked */
+  bridgeErrorMessages: string[];
 }
+
+/** Notices of the bridge kept per run */
+const MAX_BRIDGE_ERROR_MESSAGES = 10;
 
 @Injectable()
 export class SimplefinSyncService implements OnApplicationBootstrap {
@@ -240,6 +249,11 @@ export class SimplefinSyncService implements OnApplicationBootstrap {
       const summary: SimplefinSyncSummary = {
         accounts: [],
         accountsSkipped: 0,
+        bridgeErrorMessages: (accountSet.errors ?? [])
+          .slice(0, MAX_BRIDGE_ERROR_MESSAGES)
+          .map((message) => {
+            return maskDigits(message);
+          }),
         bridgeErrors: accountSet.errors?.length ?? 0
       };
 
@@ -343,6 +357,7 @@ export class SimplefinSyncService implements OnApplicationBootstrap {
 
     const summary: SimplefinAccountSummary = {
       linkedAccount,
+      accountName: maskDigits(simplefinAccount.name),
       transactionsByType,
       transactionsNew,
       activitiesImported: 0,
