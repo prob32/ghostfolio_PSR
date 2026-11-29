@@ -1,4 +1,5 @@
 import { AuthGuard } from '@ghostfolio/client/core/auth.guard';
+import { patPortfolioRoutes } from '@ghostfolio/client/pat/pat-portfolio';
 import { internalRoutes } from '@ghostfolio/common/routes/routes';
 
 import { Routes } from '@angular/router';
@@ -33,7 +34,9 @@ export const routes: Routes = [
         path: internalRoutes.portfolio.subRoutes.xRay.path,
         loadChildren: () =>
           import('./x-ray/x-ray-page.routes').then((m) => m.routes)
-      }
+      },
+      // Fork (prob32/ghostfolio_PSR): Research tab
+      ...patPortfolioRoutes
     ],
     component: PortfolioPageComponent,
     path: '',

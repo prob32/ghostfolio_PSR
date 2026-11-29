@@ -1,0 +1,197 @@
+<div class="container">
+  <div class="row">
+    <div class="col">
+      <h2 class="d-none d-sm-block h3 mb-3 text-center">Research</h2>
+      <p>
+        Trades which Claude proposes, each with its reasoning and sources. You
+        approve or reject them here; nothing here places an order. You place an
+        approved one at Schwab.
+      </p>
+      @if (loadError()) {
+        <p class="text-danger">{{ loadError() }}</p>
+      }
+    </div>
+  </div>
+
+  <div class="mb-5 row">
+    <div class="col">
+      <div class="align-items-center d-flex flex-wrap gf-pat-gap mb-3">
+        <div class="flex-grow-1 h5 mb-0 text-truncate">Trade tickets</div>
+        <div class="mw-100 overflow-x-auto">
+          <gf-toggle
+            [defaultValue]="ticketFilter()"
+            [isLoading]="tickets() === undefined"
+            [options]="ticketFilterOptions()"
+            (valueChange)="onTicketFilterChange($event)"
+          />
+        </div>
+      </div>
+
+      @if (tickets() === undefined) {
+        <ngx-skeleton-loader
+          animation="pulse"
+          [theme]="{ height: '8rem', width: '100%' }"
+        />
+      } @else if (filteredTickets().length === 0) {
+        <p class="text-body-secondary">No tickets in this list.</p>
+      } @else {
+        <div class="row">
+          @for (ticket of filteredTickets(); track ticket.key) {
+            <div class="col-md-6 col-xl-4 mb-3">
+              <mat-card
+                appearance="outlined"
+                class="cursor-pointer gf-pat-ticket h-100"
+                role="button"
+                tabindex="0"
+                (click)="onOpenTicket(ticket)"
+                (keydown.enter)="onOpenTicket(ticket)"
+              >
+                <mat-card-content class="d-flex flex-column h-100">
+                  <div class="align-items-center d-flex gf-pat-gap mb-2">
+                    <span class="flex-grow-1 small text-body-secondary">{{
+                      ticket.key
+                    }}</span>
+                    <span
+                      class="badge fw-normal px-2 rounded-pill text-uppercase"
+                      [class]="getStatusClass(ticket.status)"
+                      >{{ ticket.status }}</span
+                    >
+                  </div>
+                  <div class="fw-bold mb-1">{{ ticket.title }}</div>
+                  <p class="small text-body-secondary">{{ ticket.summary }}</p>
+                  <div class="mt-auto">
+                    @for (leg of ticket.legs; track $index) {
+                      <div class="align-items-center d-flex gf-pat-gap">
+                        <gf-activity-type [activityType]="leg.action" />
+                        <span class="fw-bold">{{ leg.symbol }}</span>
+                        <span class="small text-body-secondary text-truncate">{{
+                          getLegSize(leg)
+                        }}</span>
+                      </div>
+                    }
+                  </div>
+                </mat-card-content>
+              </mat-card>
+            </div>
+          }
+        </div>
+      }
+    </div>
+  </div>
+
+  <div class="row">
+    <div class="col">
+      <div class="align-items-center d-flex flex-wrap gf-pat-gap mb-3">
+        <div class="flex-grow-1 h5 mb-0 text-truncate">Library</div>
+        @if (noteKindOptions().length > 2) {
+          <div class="mw-100 overflow-x-auto">
+            <gf-toggle
+              [defaultValue]="noteKind()"
+              [options]="noteKindOptions()"
+              (valueChange)="onNoteKindChange($event)"
+            />
+          </div>
+        }
+      </div>
+
+      @if (notes() === undefined) {
+        <ngx-skeleton-loader
+          animation="pulse"
+          [theme]="{ height: '1.5rem', width: '100%' }"
+        />
+      } @else if (filteredNotes().length === 0) {
+        <p class="text-body-secondary">Nothing published yet.</p>
+      } @else {
+        <div class="overflow-x-auto">
+          <table
+            class="gf-table w-100"
+            mat-table
+            [dataSource]="filteredNotes()"
+          >
+            <ng-container matColumnDef="key">
+              <th
+                *matHeaderCellDef
+                class="d-none d-lg-table-cell px-1"
+                mat-header-cell
+              >
+                Key
+              </th>
+              <td
+                *matCellDef="let note"
+                class="d-none d-lg-table-cell px-1 text-nowrap"
+                mat-cell
+              >
+                {{ note.key }}
+              </td>
+            </ng-container>
+
+            <ng-container matColumnDef="title">
+              <th *matHeaderCellDef class="px-1" mat-header-cell>Title</th>
+              <td *matCellDef="let note" class="px-1 py-2" mat-cell>
+                <div>{{ note.title }}</div>
+                <div class="d-none d-md-block small text-body-secondary">
+                  {{ note.summary }}
+                </div>
+              </td>
+            </ng-container>
+
+            <ng-container matColumnDef="kind">
+              <th
+                *matHeaderCellDef
+                class="d-none d-lg-table-cell px-1"
+                mat-header-cell
+              >
+                Kind
+              </th>
+              <td
+                *matCellDef="let note"
+                class="d-none d-lg-table-cell px-1"
+                mat-cell
+              >
+                {{ kindLabels[note.kind] }}
+              </td>
+            </ng-container>
+
+            <ng-container matColumnDef="status">
+              <th *matHeaderCellDef class="px-1" mat-header-cell>Status</th>
+              <td *matCellDef="let note" class="px-1" mat-cell>
+                @if (note.status) {
+                  <span
+                    class="badge fw-normal px-2 rounded-pill text-uppercase"
+                    [class]="getStatusClass(note.status)"
+                    >{{ note.status }}</span
+                  >
+                }
+              </td>
+            </ng-container>
+
+            <ng-container matColumnDef="updatedAt">
+              <th
+                *matHeaderCellDef
+                class="d-none d-md-table-cell justify-content-end px-1 text-end"
+                mat-header-cell
+              >
+                Updated
+              </th>
+              <td
+                *matCellDef="let note"
+                class="d-none d-md-table-cell px-1 text-end text-nowrap"
+                mat-cell
+              >
+                {{ note.updatedAt | date: 'mediumDate' }}
+              </td>
+            </ng-container>
+
+            <tr *matHeaderRowDef="noteColumns" mat-header-row></tr>
+            <tr
+              *matRowDef="let row; columns: noteColumns"
+              class="cursor-pointer"
+              mat-row
+              (click)="onOpenNote(row)"
+            ></tr>
+          </table>
+        </div>
+      }
+    </div>
+  </div>
+</div>

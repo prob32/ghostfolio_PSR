@@ -8,6 +8,7 @@ import { Module } from '@nestjs/common';
 import { PatApiModule } from './api/pat-api.module';
 import { PatFundLookThroughModule } from './fund-look-through/fund-look-through.module';
 import { PatMarketModule } from './market/market.module';
+import { PatResearchModule } from './research/research.module';
 import { PatSimplefinModule } from './simplefin/simplefin.module';
 
 @Module({
@@ -15,6 +16,7 @@ import { PatSimplefinModule } from './simplefin/simplefin.module';
     PatApiModule,
     PatFundLookThroughModule,
     PatMarketModule,
+    PatResearchModule,
     PatSimplefinModule
   ]
 })

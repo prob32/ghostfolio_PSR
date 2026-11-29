@@ -28,6 +28,12 @@ runs on a private server that only the tailnet can reach.
   the regions of the portfolio mostly unknown. Once a month it reads the
   latest N-PORT filing of each held fund at the SEC and writes the countries
   and the 100 largest holdings into the asset profile overrides.
+- **Research tab** (`apps/api/src/app/pat/research`,
+  `apps/client/src/app/pat`): a tab of the portfolio page, for admins only,
+  with a queue of trade tickets which Claude proposes and Pat approves or
+  rejects, step-by-step instructions to place an approved ticket at Schwab,
+  and a library of the research the tickets cite (decision memos, reports,
+  the strategy framework). Nothing in it places an order. See below.
 - **Image build** (`.github/workflows/pat-docker-image.yml`): every push to
   `pat` publishes `ghcr.io/prob32/ghostfolio_psr:pat`. The server only pulls
   the image and never builds it.
@@ -37,11 +43,13 @@ runs on a private server that only the tailnet can reach.
 - `main` mirrors upstream. `pat` is the fork's branch.
 - Every upstream release gets its own pull request that merges `main` into
   `pat`, and is reviewed before it is deployed.
-- Fork code lives in its own folder (`apps/api/src/app/pat`) and its own
-  tables (`Pat*` in `prisma/schema.prisma`). The only edits to upstream files
-  are the import of `PatModule` in `app.module.ts` and the appended models in
-  the schema, each marked `Fork (prob32/ghostfolio_PSR)`, so that merges stay
-  small. A new feature of the fork goes into `PatModule`.
+- Fork code lives in its own folders (`apps/api/src/app/pat`,
+  `apps/client/src/app/pat`, `libs/common/src/lib/pat`) and its own tables
+  (`Pat*` in `prisma/schema.prisma`). The only edits to upstream files are the
+  import of `PatModule` in `app.module.ts`, the appended models in the schema,
+  and the Research tab and route spread into `portfolio-page.component.ts`
+  and `portfolio-page.routes.ts`, each marked `Fork (prob32/ghostfolio_PSR)`,
+  so that merges stay small. A new feature of the fork goes into `PatModule`.
 - The routes of the fork are part of the route security snapshot
   (`apps/api/src/app/__snapshots__/app.module.spec.ts.snap`). After a merge
   of upstream, regenerate it with `--updateSnapshot` and check that every
@@ -173,8 +181,10 @@ Guardrails:
   sent, an export of the portfolio is kept in `PatApiBackup`; without a
   backup, nothing is sent. An unchanged portfolio reuses its last backup.
 - `DELETE /activities`, `DELETE /user`, `DELETE /users/:id`,
-  `DELETE /user/:id` and `DELETE /admin/profile-data/:dataSource/:symbol`
-  also need their method and path once more in `confirm`.
+  `DELETE /user/:id`, `DELETE /admin/profile-data/:dataSource/:symbol`,
+  `DELETE /pat/research/:key` and `POST /pat/tickets/:key/withdraw` also need
+  their method and path once more in `confirm`. The export holds no research
+  and no tickets, so the backup cannot undo the last two.
 - Each write and each dry run is written to `PatApiAuditLog` with its route,
   query, body (secrets replaced), reason, status, duration and backup.
 - Routes of credentials (accesses, API keys, security tokens, sign-ins) are
@@ -206,13 +216,102 @@ gathering a symbol again is harmless.
 To turn them off, clear `PAT_API_ACCESS_ALIASES` and restart, or delete the
 access. The tables `PatApiAuditLog` and `PatApiBackup` stay.
 
+## Research tab
+
+**Portfolio > Research** shows two lists. Only admins see the tab, as its
+routes need `accessAdminControl`. It is built from Ghostfolio's own parts
+(`gf-toggle`, outlined cards, `gf-table`, `gf-activity-type`, `gf-value` and
+detail dialogs), so it looks like the rest of the app in both themes. Tickets
+show as cards; a card opens the ticket in a dialog. A note row opens the note
+in a dialog.
+
+**Trade tickets.** A ticket is a proposed trade of 1 to 10 legs (e.g. sell
+DFAC, buy DFAU) with its strategy reasoning (Markdown), its sources, and notes
+on how to execute it. It moves through these states:
+
+| Status      | Set by                                           | Next                                  |
+| ----------- | ------------------------------------------------ | ------------------------------------- |
+| `PROPOSED`  | Claude, `PUT /api/v1/pat/tickets/:key`           | `APPROVED`, `REJECTED` or `WITHDRAWN` |
+| `APPROVED`  | Pat, with Approve in the tab                     | `PLACED`                              |
+| `PLACED`    | Pat, with Mark as placed once the orders are in  |                                       |
+| `REJECTED`  | Pat, with Reject in the tab                      |                                       |
+| `WITHDRAWN` | Claude, `POST /api/v1/pat/tickets/:key/withdraw` |                                       |
+
+- Only Pat decides. The full API tools refuse `POST /pat/tickets/:key/decision`
+  and `POST /pat/tickets/:key/placed` (`PAT_DECISION_ROUTES` in
+  `pat-api.helper.ts`), so Claude cannot approve its own proposal.
+- A decision names the `sha256` of the content which Pat read. If Claude
+  published a new revision in the meantime, the decision fails and the tab
+  reloads the ticket.
+- A decided ticket no longer changes. A new proposal gets a new key.
+- A leg may only trade in an account of `PAT_TICKET_ACCOUNT_IDS`, which lists
+  only Pat's own accounts and never one which an advisor manages (Iron Gate's
+  Joint account and Roth IRAs). A ticket which names any other account is
+  refused, and so is the approval of a ticket whose account left the list.
+- Each ticket needs at least one source: a research note of the library
+  (`noteKey`, which has to be published first) or a link. The ticket keeps
+  the revision and hash of each cited note. If a note changes before Pat
+  decides, approval fails until Claude publishes the ticket again; rejection
+  still works.
+- A leg is sized as `ALL` or `FRACTION` of the position (SELL only), `SHARES`,
+  or `AMOUNT` of money. The Schwab instructions work out the share counts from
+  the holdings of the account in Ghostfolio, so Claude never needs to name a
+  balance.
+- **How to place at Schwab** lists each order with its account, action,
+  symbol, quantity, order type and timing, with copy buttons for the symbol,
+  the quantity and the limit price. Pat enters them at schwab.com and
+  then marks the ticket as placed; the SimpleFIN sync books the trades.
+
+**Library.** Research notes, one per key (e.g. `CP-001`, `framework`,
+`xray-2026-11`), of the kinds `MEMO`, `REPORT`, `FRAMEWORK` and `NOTE`, with a
+summary, a Markdown body, the holdings they are about (which open the holding
+dialog), links, the source (e.g. the path of an evidence pack) and the time of
+the ledger snapshot. Claude publishes them with `PUT /api/v1/pat/research/:key`
+and removes one with `DELETE`, which is refused while an open or approved
+ticket cites it. A publish with unchanged content keeps the revision. Every
+revision stays in `PatResearchNoteRevision`, also after a delete, and
+`GET /api/v1/pat/research/:key/revisions/:revision` gives it.
+`/portfolio/research?note=CP-001` opens a note.
+
+Example of a ticket, sent with `call-ghostfolio-api` (a dry run first):
+
+```json
+{
+  "method": "PUT",
+  "path": "/api/v1/pat/tickets/T-2026-001",
+  "body": {
+    "title": "Collapse DFAC into DFAU",
+    "summary": "Moves the core into one fund; see CP-001.",
+    "reasoning": "## Why\n...",
+    "executionNotes": "Sell first. Buy after the sale fills.",
+    "citations": [{ "label": "CP-001 decision memo", "noteKey": "CP-001" }],
+    "legs": [
+      {
+        "accountId": "<id of the Individual account>",
+        "action": "SELL",
+        "dataSource": "YAHOO",
+        "orderType": "MARKET",
+        "sizing": { "type": "ALL" },
+        "symbol": "DFAC",
+        "timeInForce": "DAY"
+      }
+    ]
+  }
+}
+```
+
+| Variable                 | Default      | Meaning                                                                    |
+| ------------------------ | ------------ | -------------------------------------------------------------------------- |
+| `PAT_TICKET_ACCOUNT_IDS` | (unset: off) | Comma-separated ids of the Ghostfolio accounts which a ticket may trade in |
+
 ## Safety
 
 - The connector only issues `GET /accounts`, which cannot move money, and
   never logs the access URL.
-- Nothing in the fork can place a trade. Ghostfolio tracks a portfolio and
-  cannot move money, so the worst case of a wrong write of the full API tools
-  is a wrong ledger, which a backup restores.
+- Nothing in the fork can place a trade. A trade ticket only records Pat's
+  decision; Pat places the orders at the broker. Ghostfolio tracks a
+  portfolio and cannot move money, so the worst case of a wrong write of the
+  full API tools is a wrong ledger, which a backup restores.
 - The full API tools call only the REST API of the same instance over the
   loopback interface, refuse the routes of credentials and the bulk gathers,
   and keep a backup and an entry of the audit log for each write.

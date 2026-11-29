@@ -531,3 +531,73 @@ model PatApiBackup {
 
   @@index([userId, createdAt])
 }
+
+// Fork (prob32/ghostfolio_PSR): research of the Research tab of the portfolio,
+// e.g. decision memos, reports and the strategy framework. One row per key
+// (e.g. CP-001) and user. A change of the content raises the revision.
+model PatResearchNote {
+  asOf      DateTime?
+  body      String
+  createdAt DateTime  @default(now())
+  holdings  Json      @default("[]")
+  id        String    @id @default(uuid())
+  key       String
+  kind      String
+  links     Json      @default("[]")
+  revision  Int       @default(1)
+  sha256    String
+  source    String?
+  status    String?
+  summary   String
+  title     String
+  updatedAt DateTime  @updatedAt
+  userId    String
+
+  @@unique([userId, key])
+}
+
+// Fork (prob32/ghostfolio_PSR): every revision of a research note, so that a
+// note which changed or was deleted can be read as it was, e.g. the revision
+// which a trade ticket cites.
+model PatResearchNoteRevision {
+  content   Json
+  createdAt DateTime @default(now())
+  id        String   @id @default(uuid())
+  key       String
+  revision  Int
+  sha256    String
+  userId    String
+
+  @@unique([userId, key, revision])
+}
+
+// Fork (prob32/ghostfolio_PSR): trade tickets of the Research tab. Claude
+// proposes a trade (one or more legs) with its reasoning and citations, Pat
+// approves or rejects it in the app and marks it placed once the order is in
+// at the broker. Nothing here places an order.
+model PatTradeTicket {
+  citations      Json      @default("[]")
+  createdAt      DateTime  @default(now())
+  decidedAt      DateTime?
+  decidedSha256  String?
+  decisionNote   String?
+  executionNotes String    @default("")
+  id             String    @id @default(uuid())
+  key            String
+  legs           Json      @default("[]")
+  placedAt       DateTime?
+  placedNote     String?
+  reasoning      String
+  revision       Int       @default(1)
+  sha256         String
+  status         String
+  summary        String
+  title          String
+  updatedAt      DateTime  @updatedAt
+  userId         String
+  withdrawnAt    DateTime?
+  withdrawnNote  String?
+
+  @@unique([userId, key])
+  @@index([userId, status])
+}

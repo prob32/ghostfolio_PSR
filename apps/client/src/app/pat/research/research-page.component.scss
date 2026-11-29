@@ -1,0 +1,20 @@
+@use './research';
+
+:host {
+  @include research.styles;
+
+  display: block;
+
+  .gf-pat-ticket {
+    transition: border-color 0.15s;
+
+    &:focus-visible,
+    &:hover {
+      border-color: rgba(var(--palette-primary-500), 1);
+    }
+  }
+}
+
+:host-context(.theme-dark) {
+  @include research.theme-variables-dark;
+}

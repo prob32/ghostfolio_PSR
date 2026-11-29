@@ -1,0 +1,9 @@
+@use '../research';
+
+:host {
+  @include research.styles;
+}
+
+:host-context(.theme-dark) {
+  @include research.theme-variables-dark;
+}
