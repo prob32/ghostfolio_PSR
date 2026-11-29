@@ -4,12 +4,31 @@
  *
  * Per SimpleFIN account it
  * 1. links (or creates) a Ghostfolio account,
- * 2. sets the cash balance (balance minus the market value of the holdings),
+ * 2. sets the cash balance (balance minus the market value of the holdings
+ *    which can become a position: a holding without a symbol or a share
+ *    count stays in the cash and counts as unusable),
  * 3. stages the new transactions and classifies them,
  * 4. reconciles the share count per symbol with BUY and SELL activities,
  *    using the date and price of a matching trade transaction where there is
  *    one, books a forward stock split as a BUY at a unit price of 0, and
  *    imports dividends of held symbols.
+ *
+ * A failure is contained: an account which fails is reported in the summary
+ * while the other accounts sync, and if the import of a batch is refused the
+ * activities are imported per symbol, so that only the symbol which fails is
+ * held back. A held back symbol keeps its transactions STAGED, so that the
+ * next sync tries it again.
+ *
+ * A split transaction stays STAGED until a sync books it, or until it is
+ * older than SPLIT_GRACE_IN_DAYS while the share count already matches. A
+ * split which the sync cannot book (no symbol, or a reverse split)
+ * is counted in splitsNeedingReview on every run until a person sets its
+ * PatSimplefinTransaction status to RESOLVED.
+ *
+ * The daily job is registered at runtime with the SchedulerRegistry, at the
+ * time of SIMPLEFIN_CRON, and only when the connector is enabled. Only one
+ * sync runs at a time, and every request to SimpleFIN is counted before it
+ * is sent, so that a request which fails still counts against the budget.
  *
  * Only the accounts of the configured organizations are synced, without the
  * accounts whose name contains an excluded word, so that the bank, checking
@@ -37,8 +56,9 @@ import type { UserWithSettings } from '@ghostfolio/common/types';
 
 import { Injectable, Logger, OnApplicationBootstrap } from '@nestjs/common';
 import { ContextIdFactory, ModuleRef } from '@nestjs/core';
-import { Cron } from '@nestjs/schedule';
+import { SchedulerRegistry } from '@nestjs/schedule';
 import { DataSource, Prisma, Type } from '@prisma/client';
+import { CronJob } from 'cron';
 import { format, subDays } from 'date-fns';
 
 import { SimplefinClientService } from './simplefin-client.service';
@@ -70,8 +90,12 @@ const COMMENT_SPLIT = 'SimpleFIN: stock split';
 /** Days a trade transaction may lie before the day of the balance */
 const TRADE_MATCH_WINDOW_IN_DAYS = 10;
 
-/** Days a stock split transaction is taken into account */
-const SPLIT_WINDOW_IN_DAYS = 30;
+/**
+ * Days after which a staged split of a symbol without a change in its share
+ * count is taken as already reconciled: SimpleFIN may update the holdings a
+ * day before or after it posts the split transaction
+ */
+const SPLIT_GRACE_IN_DAYS = 3;
 
 /** SimpleFIN gives at most 90 days per request */
 const INITIAL_HISTORY_IN_DAYS = 89;
@@ -87,17 +111,23 @@ export interface SimplefinAccountSummary {
   /** Name of the SimpleFIN account, every digit masked */
   accountName: string;
   buys: number;
+  /** New positions without a cost basis, market value or quote */
+  buysWithoutPrice: number;
   cashBalanceKnown: boolean;
   dividends: number;
+  /** Why the account could not be synced, every digit masked */
+  error?: string;
   holdingsProvided: boolean;
   holdingsReported: number;
   holdingsUnusable: number;
-  linkedAccount: 'created' | 'existing' | 'would-create';
+  linkedAccount: 'created' | 'existing' | 'unknown' | 'would-create';
   sells: number;
   sellsWithoutPrice: number;
   splits: number;
   splitsNeedingReview: number;
   suspiciousLiquidation: boolean;
+  /** Symbols whose activities the import refused, e.g. an unknown ticker */
+  symbolsFailed: number;
   tradesMatched: number;
   transactionsNew: number;
   transactionsByType: Record<string, number>;
@@ -115,6 +145,31 @@ export interface SimplefinSyncSummary {
 /** Notices of the bridge kept per run */
 const MAX_BRIDGE_ERROR_MESSAGES = 10;
 
+function getEmptyAccountSummary(): SimplefinAccountSummary {
+  return {
+    accountName: '',
+    activitiesImported: 0,
+    activitiesPlanned: 0,
+    buys: 0,
+    buysWithoutPrice: 0,
+    cashBalanceKnown: false,
+    dividends: 0,
+    holdingsProvided: false,
+    holdingsReported: 0,
+    holdingsUnusable: 0,
+    linkedAccount: 'unknown',
+    sells: 0,
+    sellsWithoutPrice: 0,
+    splits: 0,
+    splitsNeedingReview: 0,
+    suspiciousLiquidation: false,
+    symbolsFailed: 0,
+    tradesMatched: 0,
+    transactionsByType: {},
+    transactionsNew: 0
+  };
+}
+
 @Injectable()
 export class SimplefinSyncService implements OnApplicationBootstrap {
   private readonly logger = new Logger(SimplefinSyncService.name);
@@ -127,6 +182,7 @@ export class SimplefinSyncService implements OnApplicationBootstrap {
     private readonly moduleRef: ModuleRef,
     private readonly platformService: PlatformService,
     private readonly prismaService: PrismaService,
+    private readonly schedulerRegistry: SchedulerRegistry,
     private readonly simplefinClientService: SimplefinClientService,
     private readonly userService: UserService
   ) {}
@@ -134,7 +190,24 @@ export class SimplefinSyncService implements OnApplicationBootstrap {
   public onApplicationBootstrap() {
     const config = getSimplefinConfig();
 
-    if (!config.enabled || !config.syncOnStartup) {
+    if (!config.enabled) {
+      return;
+    }
+
+    // Registered here and not with @Cron, whose expression would be read
+    // when the class is loaded, before the configuration of .env is
+    const job = CronJob.from({
+      cronTime: config.cron,
+      onTick: () => {
+        void this.runConfiguredSync('cron');
+      },
+      timeZone: 'UTC'
+    });
+
+    this.schedulerRegistry.addCronJob(SIMPLEFIN_CRON_JOB_NAME, job);
+    job.start();
+
+    if (!config.syncOnStartup) {
       return;
     }
 
@@ -143,14 +216,6 @@ export class SimplefinSyncService implements OnApplicationBootstrap {
     setTimeout(() => {
       void this.runConfiguredSync('startup');
     }, STARTUP_DELAY_IN_MILLISECONDS);
-  }
-
-  @Cron(getSimplefinConfig().cron, {
-    name: SIMPLEFIN_CRON_JOB_NAME,
-    timeZone: 'UTC'
-  })
-  public async runScheduledSync() {
-    await this.runConfiguredSync('cron');
   }
 
   public async getStatus() {
@@ -206,6 +271,25 @@ export class SimplefinSyncService implements OnApplicationBootstrap {
       throw new Error('A SimpleFIN sync is already running');
     }
 
+    // Set before the first await, so that a second call cannot slip past
+    this.isRunning = true;
+
+    try {
+      return await this.runSync({ config, isDryRun, trigger });
+    } finally {
+      this.isRunning = false;
+    }
+  }
+
+  private async runSync({
+    config,
+    isDryRun,
+    trigger
+  }: {
+    config: SimplefinConfig;
+    isDryRun: boolean;
+    trigger: SimplefinSyncTrigger;
+  }) {
     if ((await this.getRequestCountOfLastDay()) >= config.maxRequestsPerDay) {
       return this.prismaService.patSimplefinSyncRun.create({
         data: {
@@ -223,8 +307,6 @@ export class SimplefinSyncService implements OnApplicationBootstrap {
       throw new Error('The user of SIMPLEFIN_USER_ID does not exist');
     }
 
-    this.isRunning = true;
-
     const run = await this.prismaService.patSimplefinSyncRun.create({
       data: { trigger, dryRun: isDryRun, status: 'RUNNING' }
     });
@@ -232,14 +314,16 @@ export class SimplefinSyncService implements OnApplicationBootstrap {
     try {
       const startDate = await this.getStartDate(config);
 
-      const accountSet = await this.simplefinClientService.getAccounts({
-        startDate,
-        accessUrlFile: config.accessUrlFile
-      });
-
+      // Counted before the request, so that a request which fails or times
+      // out still uses up the budget of SimpleFIN
       await this.prismaService.patSimplefinSyncRun.update({
         data: { requestCount: 1 },
         where: { id: run.id }
+      });
+
+      const accountSet = await this.simplefinClientService.getAccounts({
+        startDate,
+        accessUrlFile: config.accessUrlFile
       });
 
       const platformId = isDryRun
@@ -265,18 +349,37 @@ export class SimplefinSyncService implements OnApplicationBootstrap {
           continue;
         }
 
-        const accountSummary = await this.syncAccount({
-          isDryRun,
-          platformId,
-          simplefinAccount,
-          user
-        });
+        let accountSummary: SimplefinAccountSummary;
+
+        try {
+          accountSummary = await this.syncAccount({
+            isDryRun,
+            platformId,
+            simplefinAccount,
+            user
+          });
+        } catch (error) {
+          // One broken account must not keep the others from syncing
+          this.logger.error(
+            `Sync of an account failed: ${maskDigits((error as Error)?.message ?? String(error))}`
+          );
+
+          accountSummary = {
+            ...getEmptyAccountSummary(),
+            accountName: maskDigits(simplefinAccount.name),
+            error: maskDigits((error as Error)?.message ?? String(error))
+          };
+        }
 
         hasProblems =
           hasProblems ||
+          Boolean(accountSummary.error) ||
+          accountSummary.buysWithoutPrice > 0 ||
+          accountSummary.holdingsUnusable > 0 ||
           accountSummary.suspiciousLiquidation ||
           accountSummary.sellsWithoutPrice > 0 ||
-          accountSummary.splitsNeedingReview > 0;
+          accountSummary.splitsNeedingReview > 0 ||
+          accountSummary.symbolsFailed > 0;
 
         summary.accounts.push(accountSummary);
       }
@@ -300,8 +403,6 @@ export class SimplefinSyncService implements OnApplicationBootstrap {
         },
         where: { id: run.id }
       });
-    } finally {
-      this.isRunning = false;
     }
   }
 
@@ -356,24 +457,13 @@ export class SimplefinSyncService implements OnApplicationBootstrap {
       await this.stageTransactions(simplefinAccount);
 
     const summary: SimplefinAccountSummary = {
+      ...getEmptyAccountSummary(),
       linkedAccount,
-      accountName: maskDigits(simplefinAccount.name),
       transactionsByType,
       transactionsNew,
-      activitiesImported: 0,
-      activitiesPlanned: 0,
-      buys: 0,
+      accountName: maskDigits(simplefinAccount.name),
       cashBalanceKnown: cashBalance !== undefined,
-      dividends: 0,
-      holdingsProvided: Array.isArray(simplefinAccount.holdings),
-      holdingsReported: 0,
-      holdingsUnusable: 0,
-      sells: 0,
-      sellsWithoutPrice: 0,
-      splits: 0,
-      splitsNeedingReview: 0,
-      suspiciousLiquidation: false,
-      tradesMatched: 0
+      holdingsProvided: Array.isArray(simplefinAccount.holdings)
     };
 
     const currentQuantities = accountId
@@ -381,7 +471,9 @@ export class SimplefinSyncService implements OnApplicationBootstrap {
       : {};
 
     let adjustments: HoldingAdjustment[] = [];
+    let isAccountHeldBack = false;
     let splitTransactions: { id: string; symbol: string }[] = [];
+    const heldBackSymbols = new Set<string>();
 
     // Without a holdings list there is nothing to reconcile against: an
     // account which reports none must not be read as "sold everything"
@@ -397,14 +489,17 @@ export class SimplefinSyncService implements OnApplicationBootstrap {
 
       if (isSuspiciousLiquidation({ adjustments, currentQuantities })) {
         summary.suspiciousLiquidation = true;
+        isAccountHeldBack = true;
         adjustments = [];
       }
 
+      // A split stays staged until the share count it explains has been
+      // reconciled or a person has resolved it, never just by its age
       splitTransactions =
         await this.prismaService.patSimplefinTransaction.findMany({
           select: { id: true, symbol: true },
           where: {
-            postedAt: { gte: subDays(balanceDate, SPLIT_WINDOW_IN_DAYS) },
+            postedAt: { lte: balanceDate },
             simplefinAccountId: simplefinAccount.id,
             status: 'STAGED',
             type: 'SPLIT'
@@ -419,6 +514,26 @@ export class SimplefinSyncService implements OnApplicationBootstrap {
           })
         });
 
+      // A split without a symbol holds back the account, a reverse split
+      // holds back its symbol, until a person resolves the split
+      isAccountHeldBack =
+        isAccountHeldBack ||
+        splitTransactions.some(({ symbol }) => {
+          return !symbol;
+        });
+
+      const keptSymbols = new Set(
+        adjustmentsWithSplits.map(({ symbol }) => {
+          return symbol;
+        })
+      );
+
+      for (const { symbol } of adjustments) {
+        if (!keptSymbols.has(symbol)) {
+          heldBackSymbols.add(symbol);
+        }
+      }
+
       adjustments = adjustmentsWithSplits;
       summary.splitsNeedingReview = splitsNeedingReview;
     }
@@ -426,11 +541,14 @@ export class SimplefinSyncService implements OnApplicationBootstrap {
     await this.addMissingPrices(adjustments);
 
     const activitiesDto: CreateOrderDto[] = [];
-    const matchedTransactionIds: string[] = [];
+    const matchedTransactionIdsBySymbol = new Map<string, string[]>();
 
     for (const adjustment of adjustments) {
       if (adjustment.unitPrice === undefined) {
-        summary.sellsWithoutPrice++;
+        summary[
+          adjustment.type === 'BUY' ? 'buysWithoutPrice' : 'sellsWithoutPrice'
+        ]++;
+        heldBackSymbols.add(adjustment.symbol);
         continue;
       }
 
@@ -448,8 +566,9 @@ export class SimplefinSyncService implements OnApplicationBootstrap {
           unitPrice: 0
         });
 
-        matchedTransactionIds.push(
-          ...splitTransactions
+        matchedTransactionIdsBySymbol.set(
+          adjustment.symbol,
+          splitTransactions
             .filter(({ symbol }) => {
               return symbol === adjustment.symbol;
             })
@@ -469,7 +588,7 @@ export class SimplefinSyncService implements OnApplicationBootstrap {
       });
 
       if (trade) {
-        matchedTransactionIds.push(trade.id);
+        matchedTransactionIdsBySymbol.set(adjustment.symbol, [trade.id]);
         summary.tradesMatched++;
       }
 
@@ -489,11 +608,18 @@ export class SimplefinSyncService implements OnApplicationBootstrap {
       summary[adjustment.type === 'BUY' ? 'buys' : 'sells']++;
     }
 
+    // Dividends only of positions which are held or booked in this run
     const heldSymbols = new Set([
-      ...Object.keys(currentQuantities),
-      ...adjustments
-        .filter(({ type }) => type === 'BUY')
-        .map(({ symbol }) => symbol)
+      ...Object.keys(currentQuantities).filter((symbol) => {
+        return currentQuantities[symbol] > QUANTITY_TOLERANCE;
+      }),
+      ...activitiesDto
+        .filter(({ type }) => {
+          return type === Type.BUY;
+        })
+        .map(({ symbol }) => {
+          return symbol;
+        })
     ]);
 
     const dividends = await this.prismaService.patSimplefinTransaction.findMany(
@@ -525,35 +651,64 @@ export class SimplefinSyncService implements OnApplicationBootstrap {
         unitPrice: dividend.amount
       });
 
+      matchedTransactionIdsBySymbol.set(dividend.symbol, [
+        ...(matchedTransactionIdsBySymbol.get(dividend.symbol) ?? []),
+        dividend.id
+      ]);
+
       summary.dividends++;
     }
 
     summary.activitiesPlanned = activitiesDto.length;
 
+    let failedSymbols = new Set<string>();
+
     if (activitiesDto.length > 0 && (accountId || isDryRun)) {
-      const importService = await this.getImportService(user);
-      const imported = await importService.import({
+      const result = await this.importActivities({
         activitiesDto,
         user,
-        accountsWithBalancesDto: [],
-        assetProfilesWithMarketDataDto: [],
-        isDryRun: isDryRun || !accountId,
-        platformsDto: [],
-        tagsDto: []
+        isDryRun: isDryRun || !accountId
       });
 
-      summary.activitiesImported = isDryRun ? 0 : imported.length;
+      failedSymbols = result.failedSymbols;
+      summary.activitiesImported = isDryRun ? 0 : result.importedCount;
+      summary.symbolsFailed = failedSymbols.size;
+    }
 
-      if (!isDryRun) {
-        await this.prismaService.patSimplefinTransaction.updateMany({
-          data: { status: 'MAPPED' },
-          where: {
-            id: {
-              in: [...dividends.map(({ id }) => id), ...matchedTransactionIds]
-            }
-          }
-        });
-      }
+    if (isDryRun || !accountId) {
+      return summary;
+    }
+
+    for (const symbol of failedSymbols) {
+      heldBackSymbols.add(symbol);
+    }
+
+    const consumedIds = [...matchedTransactionIdsBySymbol.entries()]
+      .filter(([symbol]) => {
+        return !heldBackSymbols.has(symbol);
+      })
+      .flatMap(([, ids]) => {
+        return ids;
+      });
+
+    if (consumedIds.length > 0) {
+      await this.prismaService.patSimplefinTransaction.updateMany({
+        data: { status: 'MAPPED' },
+        where: { id: { in: consumedIds } }
+      });
+    }
+
+    if (!isAccountHeldBack && summary.holdingsReported > 0) {
+      await this.prismaService.patSimplefinTransaction.updateMany({
+        data: { status: 'MAPPED' },
+        where: {
+          postedAt: { lte: subDays(balanceDate, SPLIT_GRACE_IN_DAYS) },
+          simplefinAccountId: simplefinAccount.id,
+          status: 'STAGED',
+          symbol: { not: null, notIn: [...heldBackSymbols] },
+          type: 'SPLIT'
+        }
+      });
     }
 
     return summary;
@@ -824,6 +979,68 @@ export class SimplefinSyncService implements OnApplicationBootstrap {
     const startDate = subDays(lastWritingRun.startedAt, lookbackDays);
 
     return startDate < earliest ? earliest : startDate;
+  }
+
+  /**
+   * Imports the activities of an account in one batch. If the import refuses
+   * the batch, e.g. because one ticker cannot be resolved, it imports them
+   * per symbol instead, so that one bad symbol holds back only itself.
+   */
+  private async importActivities({
+    activitiesDto,
+    isDryRun,
+    user
+  }: {
+    activitiesDto: CreateOrderDto[];
+    isDryRun: boolean;
+    user: UserWithSettings;
+  }) {
+    const importService = await this.getImportService(user);
+    const failedSymbols = new Set<string>();
+
+    const importBatch = (batch: CreateOrderDto[]) => {
+      return importService.import({
+        isDryRun,
+        user,
+        accountsWithBalancesDto: [],
+        activitiesDto: batch,
+        assetProfilesWithMarketDataDto: [],
+        platformsDto: [],
+        tagsDto: []
+      });
+    };
+
+    try {
+      const imported = await importBatch(activitiesDto);
+
+      return { failedSymbols, importedCount: imported.length };
+    } catch (error) {
+      this.logger.warn(
+        `Import of a batch failed, retrying per symbol: ${maskDigits((error as Error)?.message ?? String(error))}`
+      );
+    }
+
+    let importedCount = 0;
+
+    for (const symbol of new Set(
+      activitiesDto.map((activity) => {
+        return activity.symbol;
+      })
+    )) {
+      try {
+        const imported = await importBatch(
+          activitiesDto.filter((activity) => {
+            return activity.symbol === symbol;
+          })
+        );
+
+        importedCount += imported.length;
+      } catch {
+        failedSymbols.add(symbol);
+      }
+    }
+
+    return { failedSymbols, importedCount };
   }
 
   /**

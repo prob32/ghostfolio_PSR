@@ -230,9 +230,24 @@ describe('SimpleFIN helper', () => {
       expect(
         getCashBalance({
           balance: '1000.10',
-          holdings: [{ market_value: '400' }, { market_value: '500.05' }]
+          holdings: [
+            { market_value: '400', shares: '4', symbol: 'VTI' },
+            { market_value: '500.05', shares: '5', symbol: 'VXUS' }
+          ]
         })
       ).toBe(100.05);
+    });
+
+    it('keeps a holding which cannot become a position in the cash', () => {
+      expect(
+        getCashBalance({
+          balance: '1000',
+          holdings: [
+            { market_value: '400', shares: '4', symbol: 'VTI' },
+            { market_value: '200', description: 'CD without a symbol' }
+          ]
+        })
+      ).toBe(600);
     });
 
     it('treats an account without holdings as cash', () => {
@@ -241,7 +256,10 @@ describe('SimpleFIN helper', () => {
 
     it('is unknown if a market value is missing', () => {
       expect(
-        getCashBalance({ balance: '42', holdings: [{ shares: '1' }] })
+        getCashBalance({
+          balance: '42',
+          holdings: [{ shares: '1', symbol: 'VTI' }]
+        })
       ).toBeUndefined();
     });
   });

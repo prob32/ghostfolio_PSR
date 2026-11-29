@@ -201,11 +201,14 @@ function getPeriodKey(date: string, interval: 'month' | 'week') {
 export function getDividendStatistics({
   dividends,
   endDate,
-  endPrice
+  endPrice,
+  startDate
 }: {
+  /** At least the dividends of the year before endDate */
   dividends: PricePoint[];
   endDate: string;
   endPrice: number;
+  startDate: string;
 }) {
   const sum = (points: PricePoint[]) => {
     return points.reduce((total, { marketPrice }) => {
@@ -214,6 +217,13 @@ export function getDividendStatistics({
   };
 
   const end = parseISO(endDate);
+  const start = parseISO(startDate);
+
+  const inRange = dividends.filter(({ date }) => {
+    const day = parseISO(date);
+
+    return day >= start && day <= end;
+  });
 
   const lastYear = dividends.filter(({ date }) => {
     const days = differenceInCalendarDays(end, parseISO(date));
@@ -222,7 +232,7 @@ export function getDividendStatistics({
   });
 
   return {
-    dividendsPerShare: roundRatio(sum(dividends)),
+    dividendsPerShare: roundRatio(sum(inRange)),
     trailingYield:
       endPrice > 0 ? roundRatio(sum(lastYear) / endPrice) : undefined
   };

@@ -198,13 +198,13 @@ export function aggregateHoldings(holdings: SimplefinHolding[] = []) {
   const unusable: SimplefinHolding[] = [];
 
   for (const holding of holdings) {
-    const symbol = normalizeSymbol(holding.symbol);
-    const shares = parseNumber(holding.shares);
-
-    if (!symbol || shares === undefined) {
+    if (!isUsableHolding(holding)) {
       unusable.push(holding);
       continue;
     }
+
+    const symbol = normalizeSymbol(holding.symbol);
+    const shares = parseNumber(holding.shares);
 
     const costBasis = parseNumber(holding.cost_basis);
     const marketValue = parseNumber(holding.market_value);
@@ -236,7 +236,9 @@ function addOptional(
 
 /**
  * Cash of an account: the balance minus the market value of its holdings. An
- * account without holdings is all cash.
+ * account without holdings is all cash. A holding without a symbol or a share
+ * count, which cannot become a position, stays in the cash, so that its value
+ * does not vanish from the portfolio.
  */
 export function getCashBalance(
   account: Pick<SimplefinAccount, 'balance' | 'holdings'>
@@ -247,13 +249,13 @@ export function getCashBalance(
     return undefined;
   }
 
-  if (!account.holdings?.length) {
-    return balance;
-  }
-
   let marketValue = 0;
 
-  for (const holding of account.holdings) {
+  for (const holding of account.holdings ?? []) {
+    if (!isUsableHolding(holding)) {
+      continue;
+    }
+
     const value = parseNumber(holding.market_value);
 
     if (value === undefined) {
@@ -264,6 +266,13 @@ export function getCashBalance(
   }
 
   return roundCurrency(balance - marketValue);
+}
+
+function isUsableHolding(holding: SimplefinHolding) {
+  return (
+    normalizeSymbol(holding.symbol) !== undefined &&
+    parseNumber(holding.shares) !== undefined
+  );
 }
 
 export function roundCurrency(value: number) {

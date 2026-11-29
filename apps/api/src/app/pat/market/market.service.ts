@@ -12,11 +12,14 @@ import { ConfigurationService } from '@ghostfolio/api/services/configuration/con
 import { DataProviderService } from '@ghostfolio/api/services/data-provider/data-provider.service';
 import { SymbolService } from '@ghostfolio/api/services/symbol/symbol.service';
 import { UserService } from '@ghostfolio/api/services/user/user.service';
-import { getAssetProfileIdentifier } from '@ghostfolio/common/helper';
+import {
+  DATE_FORMAT,
+  getAssetProfileIdentifier
+} from '@ghostfolio/common/helper';
 
 import { Injectable } from '@nestjs/common';
 import { DataSource } from '@prisma/client';
-import { isAfter, parseISO, startOfDay, subYears } from 'date-fns';
+import { format, isAfter, min, parseISO, startOfDay, subYears } from 'date-fns';
 import { z } from 'zod';
 
 import {
@@ -138,8 +141,16 @@ export class PatMarketService {
         to,
         assetProfileIdentifiers: [{ dataSource, symbol }]
       }),
+      // The trailing yield needs the whole year before the end of the range,
+      // even if the range is shorter
       this.dataProviderService
-        .getDividends({ dataSource, from, symbol, to, granularity: 'day' })
+        .getDividends({
+          dataSource,
+          symbol,
+          to,
+          from: min([from, subYears(to, 1)]),
+          granularity: 'day'
+        })
         .catch(() => {
           return {};
         })
@@ -163,7 +174,8 @@ export class PatMarketService {
       dividends: getDividendStatistics({
         dividends: toPricePoints(dividends),
         endDate: statistics.endDate,
-        endPrice: statistics.endPrice
+        endPrice: statistics.endPrice,
+        startDate: format(from, DATE_FORMAT)
       }),
       prices: samplePrices(prices, interval).slice(-MAX_PRICE_POINTS)
     };
