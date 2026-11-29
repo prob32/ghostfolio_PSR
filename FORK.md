@@ -58,8 +58,9 @@ accounts of every organization, set it to a single comma.
 
 An admin can read the status at `GET /api/v1/pat/simplefin/status` and start a
 sync at `POST /api/v1/pat/simplefin/sync` (body `{ "dryRun": true }` by default).
-The status and the run summaries hold counts only, never amounts, names or
-account numbers.
+The status and the run summaries hold counts, the names of the accounts and
+the notices of SimpleFIN, with every digit masked, so never an amount or an
+account number.
 
 ## Safety
 
