@@ -496,3 +496,38 @@ model PatFundLookThrough {
   updatedAt       DateTime @updatedAt
   writtenHash     String?
 }
+
+// Fork (prob32/ghostfolio_PSR): full API tools of the model context protocol.
+// Each call which changes data, or would in a dry run, is written to the audit
+// log. An export of the portfolio is kept before each executed write.
+model PatApiAuditLog {
+  accessAlias String
+  backupId    String?
+  body        Json?
+  createdAt   DateTime @default(now())
+  durationMs  Int?
+  dryRun      Boolean
+  error       String?
+  id          String   @id @default(uuid())
+  method      String
+  path        String
+  query       Json?
+  reason      String?
+  route       String?
+  statusCode  Int?
+  userId      String
+
+  @@index([createdAt])
+}
+
+model PatApiBackup {
+  createdAt DateTime @default(now())
+  data      Json
+  id        String   @id @default(uuid())
+  reason    String
+  sha256    String
+  sizeBytes Int
+  userId    String
+
+  @@index([userId, createdAt])
+}
