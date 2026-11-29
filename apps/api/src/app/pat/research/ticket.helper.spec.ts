@@ -51,6 +51,24 @@ describe('getPatTicketConfig', () => {
 describe('getTicketProblems', () => {
   it('accepts well-formed legs', () => {
     expect(getTicketProblems(CONTENT)).toEqual([]);
+    expect(
+      getTicketProblems({
+        ...CONTENT,
+        legs: [
+          {
+            ...SELL_ALL,
+            limitPrice: 0.2912,
+            orderType: 'LIMIT',
+            sizing: { type: 'SHARES', value: 12.345 }
+          },
+          {
+            ...SELL_ALL,
+            action: 'BUY',
+            sizing: { type: 'AMOUNT', value: 1000.29 }
+          }
+        ]
+      })
+    ).toEqual([]);
   });
 
   it.each([
@@ -71,7 +89,24 @@ describe('getTicketProblems', () => {
       { ...SELL_ALL, orderType: 'LIMIT' as const },
       'Leg 1: LIMIT needs a limitPrice'
     ],
-    [{ ...SELL_ALL, limitPrice: 10 }, 'Leg 1: MARKET takes no limitPrice']
+    [{ ...SELL_ALL, limitPrice: 10 }, 'Leg 1: MARKET takes no limitPrice'],
+    // More decimals would be rounded on the order ticket at Schwab
+    [
+      { ...SELL_ALL, sizing: { type: 'SHARES' as const, value: 1.2345 } },
+      'Leg 1: SHARES has at most 3 decimals'
+    ],
+    [
+      {
+        ...SELL_ALL,
+        action: 'BUY' as const,
+        sizing: { type: 'AMOUNT' as const, value: 1000.005 }
+      },
+      'Leg 1: AMOUNT has at most 2 decimals'
+    ],
+    [
+      { ...SELL_ALL, limitPrice: 35.12345, orderType: 'LIMIT' as const },
+      'Leg 1: limitPrice has at most 4 decimals'
+    ]
   ])('finds %j', (leg, problem) => {
     expect(getTicketProblems({ ...CONTENT, legs: [leg] })).toEqual([problem]);
   });
@@ -126,6 +161,8 @@ describe('UpsertPatTradeTicketDto', () => {
     ['legs', { legs: [] }],
     ['legs', { legs: [{ ...SELL_ALL, sizing: { type: 'ALL', value: -1 } }] }],
     ['legs', { legs: [{ ...SELL_ALL, timeInForce: 'FOREVER' }] }],
+    ['legs', { legs: [{ ...SELL_ALL, sizing: undefined }] }],
+    ['legs', { legs: [{ ...SELL_ALL, sizing: 'ALL' }] }],
     ['citations', { citations: [{ label: 'X', url: 'javascript:alert(1)' }] }],
     ['citations', { citations: [{ label: 'X', noteKey: '../etc' }] }],
     ['reasoning', { reasoning: '' }]
@@ -136,6 +173,16 @@ describe('UpsertPatTradeTicketDto', () => {
   });
 
   // The status belongs to the decision route, which only Pat can call
+  // The API sets the revision and hash of a cited note, never the caller
+  it('refuses the revision or hash of a cited note', () => {
+    expect(
+      getErrors(UpsertPatTradeTicketDto, {
+        ...body,
+        citations: [{ label: 'Memo', noteKey: 'CP-001', noteRevision: 1 }]
+      })
+    ).toContain('citations');
+  });
+
   it('refuses a status in the ticket', () => {
     expect(
       getErrors(UpsertPatTradeTicketDto, { ...body, status: 'APPROVED' })

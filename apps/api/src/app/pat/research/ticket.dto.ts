@@ -33,11 +33,13 @@ import {
   ArrayMaxSize,
   ArrayMinSize,
   IsArray,
+  IsDefined,
   IsEnum,
   IsHexadecimal,
   IsIn,
   IsNotEmpty,
   IsNumber,
+  IsObject,
   IsOptional,
   IsPositive,
   IsString,
@@ -83,6 +85,8 @@ export class PatTicketLegDto {
   @IsIn(PAT_TICKET_ORDER_TYPES)
   orderType: PatTicketOrderType;
 
+  @IsDefined()
+  @IsObject()
   @Type(() => {
     return PatTicketSizingDto;
   })

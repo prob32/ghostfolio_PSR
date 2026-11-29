@@ -729,6 +729,14 @@ exports[`AppModule should keep the security of each route 1`] = `
     "interceptors": [],
     "permission": "accessAdminControl",
   },
+  "GET /pat/research/:key/revisions/:revision": {
+    "guards": [
+      "AuthGuard('jwt')",
+      "HasPermissionGuard",
+    ],
+    "interceptors": [],
+    "permission": "accessAdminControl",
+  },
   "GET /pat/simplefin/status": {
     "guards": [
       "AuthGuard('jwt')",

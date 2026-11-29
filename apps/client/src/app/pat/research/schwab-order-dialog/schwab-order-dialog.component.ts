@@ -36,7 +36,8 @@ import {
   getPositionKey,
   getQuoteKey,
   PatOrderStep,
-  PatPositionQuote
+  PatPositionQuote,
+  PatQuote
 } from '../order-steps';
 import {
   getPatErrorMessage,
@@ -90,6 +91,9 @@ export class GfPatSchwabOrderDialogComponent implements OnInit {
       )
     ];
 
+    // Accounts whose holdings could not be read, told apart from empty ones
+    const accountsWithoutHoldings = new Set<string>();
+
     const positions$: Observable<[string, PatPositionQuote][]> =
       accountIds.length > 0
         ? forkJoin(
@@ -112,12 +116,20 @@ export class GfPatSchwabOrderDialogComponent implements OnInit {
                             dataSource: assetProfile.dataSource,
                             symbol: assetProfile.symbol
                           }),
-                          { marketPrice, quantity }
+                          {
+                            currency: assetProfile.currency,
+                            marketPrice,
+                            // The restricted view withholds the quantity
+                            quantity:
+                              typeof quantity === 'number' ? quantity : null
+                          }
                         ] as [string, PatPositionQuote];
                       }
                     );
                   }),
                   catchError(() => {
+                    accountsWithoutHoldings.add(accountId);
+
                     return of([] as [string, PatPositionQuote][]);
                   })
                 );
@@ -130,47 +142,48 @@ export class GfPatSchwabOrderDialogComponent implements OnInit {
         : of([]);
 
     // The last price of each symbol, for a buy of a fund not held yet
-    const quotes$: Observable<[string, number | undefined][]> = forkJoin(
-      [
-        ...new Map(
-          legs.map((leg) => {
-            return [getQuoteKey(leg), leg] as const;
-          })
-        ).values()
-      ].map((leg) => {
-        return this.dataService
-          .fetchSymbolItem({ dataSource: leg.dataSource, symbol: leg.symbol })
-          .pipe(
-            map(({ marketPrice }) => {
-              return [getQuoteKey(leg), marketPrice] as [
-                string,
-                number | undefined
-              ];
-            }),
-            catchError(() => {
-              return of([getQuoteKey(leg), undefined] as [
-                string,
-                number | undefined
-              ]);
+    const uniqueLegs = [
+      ...new Map(
+        legs.map((leg) => {
+          return [getQuoteKey(leg), leg] as const;
+        })
+      ).values()
+    ];
+
+    const quotes$: Observable<[string, PatQuote][]> =
+      uniqueLegs.length > 0
+        ? forkJoin(
+            uniqueLegs.map((leg) => {
+              return this.dataService
+                .fetchSymbolItem({
+                  dataSource: leg.dataSource,
+                  symbol: leg.symbol
+                })
+                .pipe(
+                  map(({ currency, marketPrice }) => {
+                    return [getQuoteKey(leg), { currency, marketPrice }] as [
+                      string,
+                      PatQuote
+                    ];
+                  }),
+                  catchError(() => {
+                    return of([getQuoteKey(leg), {}] as [string, PatQuote]);
+                  })
+                );
             })
-          );
-      })
-    );
+          )
+        : of([]);
 
     forkJoin([positions$, quotes$])
       .pipe(takeUntilDestroyed(this.destroyRef))
       .subscribe(([positions, quotes]) => {
         this.steps.set(
           getOrderSteps({
-            currency: this.data.baseCurrency,
+            accountsWithoutHoldings,
             legs,
             locale: this.data.locale,
             positions: new Map(positions),
-            quotes: new Map(
-              quotes.filter((quote): quote is [string, number] => {
-                return quote[1] !== undefined && quote[1] > 0;
-              })
-            )
+            quotes: new Map(quotes)
           })
         );
       });

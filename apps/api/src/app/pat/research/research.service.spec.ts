@@ -1,3 +1,6 @@
+import { ConflictException } from '@nestjs/common';
+import { Prisma } from '@prisma/client';
+
 import { UpsertPatResearchNoteDto } from './research.dto';
 import { PatResearchService } from './research.service';
 
@@ -10,9 +13,14 @@ interface Row {
   userId: string;
 }
 
-/** An in-memory stand-in of prismaService.patResearchNote */
-function createService() {
+/** In-memory stand-ins of the tables which the service reads and writes */
+function createService({
+  tickets = []
+}: {
+  tickets?: { citations: unknown; key: string; status: string }[];
+} = {}) {
   const rows: Row[] = [];
+  const revisions: Row[] = [];
   let clock = Date.parse('2026-11-29T12:00:00.000Z');
 
   const tick = () => {
@@ -40,19 +48,18 @@ function createService() {
   };
 
   const patResearchNote = {
-    create: jest.fn(({ data, select }) => {
+    create: jest.fn(({ data }) => {
       const now = tick();
       const row: Row = {
         createdAt: now,
         id: `id-${rows.length + 1}`,
-        revision: 1,
         updatedAt: now,
         ...data
       };
 
       rows.push(row);
 
-      return Promise.resolve(pick(row, select));
+      return Promise.resolve({ ...row });
     }),
     deleteMany: jest.fn(({ where }) => {
       const row = find(where);
@@ -88,22 +95,69 @@ function createService() {
 
       return Promise.resolve(row ? pick(row, select) : null);
     }),
-    update: jest.fn(({ data, select, where }) => {
-      const row = find(where.userId_key);
-      const { revision, ...values } = data;
+    updateMany: jest.fn(({ data, where }) => {
+      const row = find(where);
 
-      Object.assign(row, values, {
-        revision: row.revision + revision.increment,
-        updatedAt: tick()
-      });
+      if (!row || row.sha256 !== where.sha256) {
+        return Promise.resolve({ count: 0 });
+      }
 
-      return Promise.resolve(pick(row, select));
+      Object.assign(row, data, { updatedAt: tick() });
+
+      return Promise.resolve({ count: 1 });
     })
   };
 
-  const service = new PatResearchService({ patResearchNote } as any);
+  const patResearchNoteRevision = {
+    create: jest.fn(({ data }) => {
+      revisions.push({ createdAt: tick(), updatedAt: new Date(0), ...data });
 
-  return { patResearchNote, rows, service };
+      return Promise.resolve({});
+    }),
+    findFirst: jest.fn(({ where }) => {
+      const [latest] = revisions
+        .filter((revision) => {
+          return revision.key === where.key && revision.userId === where.userId;
+        })
+        .sort((a, b) => {
+          return b.revision - a.revision;
+        });
+
+      return Promise.resolve(latest ? { revision: latest.revision } : null);
+    }),
+    findUnique: jest.fn(({ where }) => {
+      const { key, revision, userId } = where.userId_key_revision;
+
+      return Promise.resolve(
+        revisions.find((row) => {
+          return (
+            row.key === key &&
+            row.revision === revision &&
+            row.userId === userId
+          );
+        }) ?? null
+      );
+    })
+  };
+
+  const patTradeTicket = {
+    findMany: jest.fn(() => {
+      return Promise.resolve(tickets);
+    })
+  };
+
+  const prismaService = {
+    $transaction: jest.fn((callback) => {
+      return callback(prismaService);
+    }),
+    patResearchNote,
+    patResearchNoteRevision,
+    patTradeTicket
+  };
+
+  const service = new PatResearchService(prismaService as any);
+
+  return { patResearchNote, revisions, rows, service };
 }
 
 const MEMO: UpsertPatResearchNoteDto = {
@@ -152,7 +206,7 @@ describe('PatResearchService', () => {
 
   // Publishing the same content again must not look like a new revision
   it('keeps the revision when the content is unchanged', async () => {
-    const { patResearchNote, service } = createService();
+    const { patResearchNote, revisions, service } = createService();
 
     await service.upsertNote({ data: MEMO, key: 'CP-001', userId: 'pat' });
 
@@ -167,7 +221,8 @@ describe('PatResearchService', () => {
       created: false,
       revision: 1
     });
-    expect(patResearchNote.update).not.toHaveBeenCalled();
+    expect(patResearchNote.updateMany).not.toHaveBeenCalled();
+    expect(revisions).toHaveLength(1);
   });
 
   it('raises the revision when the content changes', async () => {
@@ -240,6 +295,7 @@ describe('PatResearchService', () => {
       kind: 'MEMO',
       links: MEMO.links,
       revision: 1,
+      sha256: expect.stringMatching(/^[0-9a-f]{64}$/),
       source: MEMO.source,
       status: 'DRAFT',
       summary: MEMO.summary,
@@ -274,5 +330,69 @@ describe('PatResearchService', () => {
       true
     );
     expect(rows).toHaveLength(0);
+  });
+
+  // The export of the portfolio, which the tools keep as a backup, holds no research
+  it('keeps every revision, also after a delete', async () => {
+    const { service } = createService();
+
+    await service.upsertNote({ data: MEMO, key: 'CP-001', userId: 'pat' });
+    await service.upsertNote({
+      data: { ...MEMO, body: 'Second revision' },
+      key: 'CP-001',
+      userId: 'pat'
+    });
+    await service.deleteNote({ key: 'CP-001', userId: 'pat' });
+
+    expect(
+      await service.getNoteRevision({
+        key: 'CP-001',
+        revision: 1,
+        userId: 'pat'
+      })
+    ).toMatchObject({
+      content: { body: MEMO.body, holdings: MEMO.holdings, kind: 'MEMO' },
+      key: 'CP-001',
+      revision: 1
+    });
+
+    // Published again, the note continues its revisions
+    expect(
+      await service.upsertNote({ data: MEMO, key: 'CP-001', userId: 'pat' })
+    ).toMatchObject({ created: true, revision: 3 });
+  });
+
+  it('refuses to delete a note which an open or approved ticket cites', async () => {
+    const { rows, service } = createService({
+      tickets: [
+        {
+          citations: [{ label: 'Memo', noteKey: 'CP-001' }],
+          key: 'T-001',
+          status: 'PROPOSED'
+        }
+      ]
+    });
+
+    await service.upsertNote({ data: MEMO, key: 'CP-001', userId: 'pat' });
+
+    await expect(
+      service.deleteNote({ key: 'CP-001', userId: 'pat' })
+    ).rejects.toThrow('cited by the open or approved tickets T-001');
+    expect(rows).toHaveLength(1);
+  });
+
+  it('answers two first publishes at once with a conflict', async () => {
+    const { patResearchNote, service } = createService();
+
+    patResearchNote.create.mockRejectedValueOnce(
+      new Prisma.PrismaClientKnownRequestError('Unique constraint failed', {
+        clientVersion: '7',
+        code: 'P2002'
+      })
+    );
+
+    await expect(
+      service.upsertNote({ data: MEMO, key: 'CP-001', userId: 'pat' })
+    ).rejects.toBeInstanceOf(ConflictException);
   });
 });

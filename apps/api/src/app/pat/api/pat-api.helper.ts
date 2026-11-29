@@ -104,9 +104,11 @@ const GET_ROUTES_WHICH_WRITE = [
 const IRREVERSIBLE_ROUTES = [
   'DELETE /activities',
   'DELETE /admin/profile-data/:dataSource/:symbol',
+  'DELETE /pat/research/:key',
   'DELETE /user',
   'DELETE /user/:id',
-  'DELETE /users/:id'
+  'DELETE /users/:id',
+  'POST /pat/tickets/:key/withdraw'
 ];
 
 /** Routes which validate a write without storing it with dryRun=true */

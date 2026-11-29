@@ -21,6 +21,19 @@ CREATE TABLE "PatResearchNote" (
 );
 
 -- CreateTable
+CREATE TABLE "PatResearchNoteRevision" (
+    "content" JSONB NOT NULL,
+    "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    "id" TEXT NOT NULL,
+    "key" TEXT NOT NULL,
+    "revision" INTEGER NOT NULL,
+    "sha256" TEXT NOT NULL,
+    "userId" TEXT NOT NULL,
+
+    CONSTRAINT "PatResearchNoteRevision_pkey" PRIMARY KEY ("id")
+);
+
+-- CreateTable
 CREATE TABLE "PatTradeTicket" (
     "citations" JSONB NOT NULL DEFAULT '[]',
     "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -49,6 +62,9 @@ CREATE TABLE "PatTradeTicket" (
 
 -- CreateIndex
 CREATE UNIQUE INDEX "PatResearchNote_userId_key_key" ON "PatResearchNote"("userId", "key");
+
+-- CreateIndex
+CREATE UNIQUE INDEX "PatResearchNoteRevision_userId_key_revision_key" ON "PatResearchNoteRevision"("userId", "key", "revision");
 
 -- CreateIndex
 CREATE INDEX "PatTradeTicket_userId_status_idx" ON "PatTradeTicket"("userId", "status");

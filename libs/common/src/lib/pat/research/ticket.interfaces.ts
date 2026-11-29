@@ -42,6 +42,8 @@ export interface PatTicketLeg {
 }
 
 export interface PatTicketLegWithAccount extends PatTicketLeg {
+  /** Currency of the account in Ghostfolio, in which AMOUNT is given */
+  accountCurrency: string | null;
   /** Name of the account in Ghostfolio, null if it no longer exists */
   accountName: string | null;
 }
@@ -53,6 +55,12 @@ export interface PatTicketLegWithAccount extends PatTicketLeg {
 export interface PatTicketCitation {
   label: string;
   noteKey?: string;
+  /**
+   * Revision and hash of the cited note when the ticket was published, set
+   * by the API. A decision fails if the note changed since.
+   */
+  noteRevision?: number;
+  noteSha256?: string;
   url?: string;
 }
 

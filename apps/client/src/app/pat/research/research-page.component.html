@@ -137,9 +137,15 @@
                         >
                           {{ citation.label }}
                         </button>
-                        <span class="gf-pat-meta ms-1">{{
-                          citation.noteKey
-                        }}</span>
+                        <span class="gf-pat-meta ms-1"
+                          >{{ citation.noteKey }}
+                          @if (citation.noteRevision) {
+                            revision {{ citation.noteRevision }}
+                          }
+                        </span>
+                        @if (getCitationChange(citation); as change) {
+                          <span class="gf-pat-stale ms-1">({{ change }})</span>
+                        }
                       } @else {
                         {{ citation.label }}
                       }
@@ -167,6 +173,13 @@
                 <div class="gf-pat-decision p-3">
                   @switch (ticket.status) {
                     @case ('PROPOSED') {
+                      @if (hasStaleCitation(ticket)) {
+                        <p class="gf-pat-stale mb-2">
+                          A cited note changed after Claude published this
+                          ticket. You can reject it now; approval waits until
+                          Claude publishes it again.
+                        </p>
+                      }
                       <mat-form-field appearance="outline" class="w-100">
                         <mat-label
                           >Note with your decision (optional)</mat-label
@@ -182,7 +195,7 @@
                         <button
                           mat-stroked-button
                           type="button"
-                          [disabled]="submittingKey() === ticket.key"
+                          [disabled]="submittingKeys().has(ticket.key)"
                           (click)="onDecide(ticket, 'REJECTED')"
                         >
                           Reject
@@ -191,7 +204,10 @@
                           color="primary"
                           mat-flat-button
                           type="button"
-                          [disabled]="submittingKey() === ticket.key"
+                          [disabled]="
+                            submittingKeys().has(ticket.key) ||
+                            hasStaleCitation(ticket)
+                          "
                           (click)="onDecide(ticket, 'APPROVED')"
                         >
                           Approve revision {{ ticket.revision }}
@@ -285,7 +301,7 @@
         <mat-accordion class="d-block mb-5" [multi]="true">
           @for (note of filteredNotes(); track note.key) {
             <mat-expansion-panel
-              [expanded]="expandedNoteKey() === note.key"
+              [expanded]="openNoteKeys().has(note.key)"
               [id]="getNoteElementId(note.key)"
               (closed)="onNoteClosed(note.key)"
               (opened)="onNoteOpened(note.key)"
@@ -350,15 +366,26 @@
                   </div>
                 }
 
-                @if (noteBodies()[note.key] === undefined) {
+                @if (noteBodies()[note.key]; as noteBody) {
+                  <markdown
+                    class="d-block gf-pat-markdown"
+                    [data]="noteBody.body"
+                  />
+                } @else if (noteErrors()[note.key]) {
+                  <p class="mb-0 text-danger">
+                    {{ noteErrors()[note.key] }}
+                    <button
+                      class="gf-pat-link ms-1"
+                      type="button"
+                      (click)="onNoteOpened(note.key)"
+                    >
+                      Try again
+                    </button>
+                  </p>
+                } @else {
                   <ngx-skeleton-loader
                     animation="pulse"
                     [theme]="{ height: '1rem', width: '100%' }"
-                  />
-                } @else {
-                  <markdown
-                    class="d-block gf-pat-markdown"
-                    [data]="noteBodies()[note.key]"
                   />
                 }
               </ng-template>

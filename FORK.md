@@ -181,8 +181,10 @@ Guardrails:
   sent, an export of the portfolio is kept in `PatApiBackup`; without a
   backup, nothing is sent. An unchanged portfolio reuses its last backup.
 - `DELETE /activities`, `DELETE /user`, `DELETE /users/:id`,
-  `DELETE /user/:id` and `DELETE /admin/profile-data/:dataSource/:symbol`
-  also need their method and path once more in `confirm`.
+  `DELETE /user/:id`, `DELETE /admin/profile-data/:dataSource/:symbol`,
+  `DELETE /pat/research/:key` and `POST /pat/tickets/:key/withdraw` also need
+  their method and path once more in `confirm`. The export holds no research
+  and no tickets, so the backup cannot undo the last two.
 - Each write and each dry run is written to `PatApiAuditLog` with its route,
   query, body (secrets replaced), reason, status, duration and backup.
 - Routes of credentials (accesses, API keys, security tokens, sign-ins) are
@@ -243,7 +245,10 @@ on how to execute it. It moves through these states:
   Joint account and Roth IRAs). A ticket which names any other account is
   refused, and so is the approval of a ticket whose account left the list.
 - Each ticket needs at least one source: a research note of the library
-  (`noteKey`, which has to be published first) or a link.
+  (`noteKey`, which has to be published first) or a link. The ticket keeps
+  the revision and hash of each cited note. If a note changes before Pat
+  decides, approval fails until Claude publishes the ticket again; rejection
+  still works.
 - A leg is sized as `ALL` or `FRACTION` of the position (SELL only), `SHARES`,
   or `AMOUNT` of money. The Schwab instructions work out the share counts from
   the holdings of the account in Ghostfolio, so Claude never needs to name a
@@ -257,8 +262,11 @@ on how to execute it. It moves through these states:
 summary, a Markdown body, the holdings they are about (which open the holding
 dialog), links, the source (e.g. the path of an evidence pack) and the time of
 the ledger snapshot. Claude publishes them with `PUT /api/v1/pat/research/:key`
-and removes one with `DELETE`. A publish with unchanged content keeps the
-revision. `/portfolio/research?note=CP-001` opens a note.
+and removes one with `DELETE`, which is refused while an open or approved
+ticket cites it. A publish with unchanged content keeps the revision. Every
+revision stays in `PatResearchNoteRevision`, also after a delete, and
+`GET /api/v1/pat/research/:key/revisions/:revision` gives it.
+`/portfolio/research?note=CP-001` opens a note.
 
 Example of a ticket, sent with `call-ghostfolio-api` (a dry run first):
 

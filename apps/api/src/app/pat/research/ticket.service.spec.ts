@@ -1,4 +1,5 @@
 import { ConflictException } from '@nestjs/common';
+import { Prisma } from '@prisma/client';
 import 'reflect-metadata';
 
 import { getPatTicketConfig } from './ticket.config';
@@ -24,6 +25,12 @@ function createService({
   accountIds = INDIVIDUAL,
   noteKeys = ['CP-001']
 }: { accountIds?: string; noteKeys?: string[] } = {}) {
+  const notes = new Map(
+    noteKeys.map((key) => {
+      return [key, { revision: 1, sha256: 'a'.repeat(64) }];
+    })
+  );
+
   const rows: Row[] = [];
   let clock = Date.parse('2026-11-29T12:00:00.000Z');
 
@@ -116,20 +123,20 @@ function createService({
     account: {
       findMany: jest.fn(() => {
         return Promise.resolve([
-          { id: INDIVIDUAL, name: 'Individual' },
-          { id: JOINT, name: 'Joint' }
+          { currency: 'USD', id: INDIVIDUAL, name: 'Individual' },
+          { currency: 'USD', id: JOINT, name: 'Joint' }
         ]);
       })
     },
     patResearchNote: {
       findMany: jest.fn(({ where }) => {
         return Promise.resolve(
-          noteKeys
-            .filter((key) => {
+          [...notes.entries()]
+            .filter(([key]) => {
               return where.key.in.includes(key);
             })
-            .map((key) => {
-              return { key };
+            .map(([key, { revision, sha256 }]) => {
+              return { key, revision, sha256 };
             })
         );
       })
@@ -142,7 +149,7 @@ function createService({
     prismaService as any
   );
 
-  return { patTradeTicket, rows, service };
+  return { notes, patTradeTicket, rows, service };
 }
 
 const TICKET: UpsertPatTradeTicketDto = {
@@ -198,7 +205,10 @@ describe('PatTicketService', () => {
     const ticket = await service.getTicket({ key: 'T-001', userId: 'pat' });
 
     expect(ticket).toMatchObject({
-      citations: TICKET.citations,
+      citations: [
+        { ...TICKET.citations[0], noteRevision: 1, noteSha256: 'a'.repeat(64) },
+        TICKET.citations[1]
+      ],
       decidedAt: null,
       executionNotes: TICKET.executionNotes,
       key: 'T-001',
@@ -206,6 +216,7 @@ describe('PatTicketService', () => {
     });
     expect(ticket.legs[0]).toEqual({
       ...TICKET.legs[0],
+      accountCurrency: 'USD',
       accountName: 'Individual'
     });
   });
@@ -287,6 +298,22 @@ describe('PatTicketService', () => {
     });
   });
 
+  // A rejection places nothing, so a stale ticket can still be cleared
+  it('lets Pat reject a ticket whose cited note changed', async () => {
+    const { notes, service } = createService();
+    const { sha256 } = await publish(service);
+
+    notes.set('CP-001', { revision: 2, sha256: 'b'.repeat(64) });
+
+    expect(
+      await service.decide({
+        data: { decision: 'REJECTED', sha256 },
+        key: 'T-001',
+        userId: 'pat'
+      })
+    ).toMatchObject({ status: 'REJECTED' });
+  });
+
   it('refuses a decision on a revision which changed after it was read', async () => {
     const { service } = createService();
     const { sha256 } = await publish(service);
@@ -300,6 +327,54 @@ describe('PatTicketService', () => {
         userId: 'pat'
       })
     ).rejects.toBeInstanceOf(ConflictException);
+  });
+
+  // Pat must not approve by a memo which the ticket was not built on
+  it('refuses an approval once a cited note changed', async () => {
+    const { notes, rows, service } = createService();
+    const { sha256 } = await publish(service);
+
+    notes.set('CP-001', { revision: 2, sha256: 'b'.repeat(64) });
+
+    await expect(
+      service.decide({
+        data: { decision: 'APPROVED', sha256 },
+        key: 'T-001',
+        userId: 'pat'
+      })
+    ).rejects.toThrow('The cited CP-001 changed or was deleted');
+    expect(rows[0].status).toBe('PROPOSED');
+
+    // Published again, the ticket cites the new revision and can be decided
+    const republished = await publish(service);
+
+    expect(republished).toMatchObject({ changed: true, revision: 2 });
+    expect(
+      await service.decide({
+        data: { decision: 'APPROVED', sha256: republished.sha256 },
+        key: 'T-001',
+        userId: 'pat'
+      })
+    ).toMatchObject({
+      citations: [
+        expect.objectContaining({ noteRevision: 2 }),
+        expect.anything()
+      ],
+      status: 'APPROVED'
+    });
+  });
+
+  it('answers two first publishes at once with a conflict', async () => {
+    const { patTradeTicket, service } = createService();
+
+    patTradeTicket.create.mockRejectedValueOnce(
+      new Prisma.PrismaClientKnownRequestError('Unique constraint failed', {
+        clientVersion: '7',
+        code: 'P2002'
+      })
+    );
+
+    await expect(publish(service)).rejects.toBeInstanceOf(ConflictException);
   });
 
   it('freezes a decided ticket', async () => {

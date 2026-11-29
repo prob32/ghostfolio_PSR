@@ -11,15 +11,43 @@ import type {
   PatResearchKind,
   PatResearchLink,
   PatResearchNote,
+  PatResearchNoteRevision,
   PatResearchNoteSummary,
   PatResearchStatus
 } from '@ghostfolio/common/pat/research';
 
+import { ConflictException } from '@nestjs/common';
 import {
   DataSource,
-  PatResearchNote as PatResearchNoteRow
+  Prisma,
+  PatResearchNote as PatResearchNoteRow,
+  PatResearchNoteRevision as PatResearchNoteRevisionRow
 } from '@prisma/client';
 import { createHash } from 'node:crypto';
+
+const DATA_SOURCES = Object.values(DataSource) as string[];
+
+/** Tells whether the value is a data source, e.g. YAHOO */
+export function isDataSource(value: unknown): value is DataSource {
+  return typeof value === 'string' && DATA_SOURCES.includes(value);
+}
+
+/**
+ * Turns the error of a unique constraint, e.g. of two first publishes of the
+ * same key at once, into a conflict which tells the caller to try again
+ */
+export function toConflictIfRaced(error: unknown, subject: string) {
+  if (
+    error instanceof Prisma.PrismaClientKnownRequestError &&
+    error.code === 'P2002'
+  ) {
+    return new ConflictException(
+      `${subject} was published twice at once. Read it and publish again.`
+    );
+  }
+
+  return error;
+}
 
 /** The content of a note, which its hash covers */
 export interface PatResearchContent {
@@ -84,13 +112,8 @@ export function parseHoldings(value: unknown): PatResearchHolding[] {
   return value.flatMap((entry) => {
     const { dataSource, symbol } = (entry ?? {}) as Record<string, unknown>;
 
-    if (
-      typeof dataSource === 'string' &&
-      dataSource in DataSource &&
-      typeof symbol === 'string' &&
-      symbol.length > 0
-    ) {
-      return [{ dataSource: dataSource as DataSource, symbol }];
+    if (isDataSource(dataSource) && typeof symbol === 'string' && symbol) {
+      return [{ dataSource, symbol }];
     }
 
     return [];
@@ -127,7 +150,7 @@ function toStatus(status: string | null): PatResearchStatus | null {
 }
 
 export function toResearchNoteSummary(
-  row: Omit<PatResearchNoteRow, 'body' | 'sha256'>
+  row: Omit<PatResearchNoteRow, 'body'>
 ): PatResearchNoteSummary {
   return {
     asOf: row.asOf?.toISOString() ?? null,
@@ -137,6 +160,7 @@ export function toResearchNoteSummary(
     kind: toKind(row.kind),
     links: parseLinks(row.links),
     revision: row.revision,
+    sha256: row.sha256,
     source: row.source ?? null,
     status: toStatus(row.status),
     summary: row.summary,
@@ -148,7 +172,32 @@ export function toResearchNoteSummary(
 export function toResearchNote(row: PatResearchNoteRow): PatResearchNote {
   return {
     ...toResearchNoteSummary(row),
-    body: row.body,
+    body: row.body
+  };
+}
+
+export function toResearchNoteRevision(
+  row: PatResearchNoteRevisionRow
+): PatResearchNoteRevision {
+  const content = (row.content ?? {}) as Record<string, unknown>;
+
+  return {
+    content: {
+      asOf: typeof content.asOf === 'string' ? content.asOf : null,
+      body: typeof content.body === 'string' ? content.body : '',
+      holdings: parseHoldings(content.holdings),
+      kind: toKind(String(content.kind)),
+      links: parseLinks(content.links),
+      source: typeof content.source === 'string' ? content.source : null,
+      status: toStatus(
+        typeof content.status === 'string' ? content.status : null
+      ),
+      summary: typeof content.summary === 'string' ? content.summary : '',
+      title: typeof content.title === 'string' ? content.title : ''
+    },
+    createdAt: row.createdAt.toISOString(),
+    key: row.key,
+    revision: row.revision,
     sha256: row.sha256
   };
 }

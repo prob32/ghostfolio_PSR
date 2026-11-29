@@ -8,7 +8,9 @@
  *   decision and of placed, hence only Pat decides, in the app.
  * - A leg may only trade in an account of PAT_TICKET_ACCOUNT_IDS, which never
  *   lists the accounts which an advisor manages.
- * - A citation of a research note needs the note in the library.
+ * - A citation of a research note needs the note in the library. The ticket
+ *   keeps the revision and hash of the note, and a decision fails if the
+ *   note changed since.
  * - A decision names the hash of the content which Pat read. Once decided, a
  *   ticket no longer changes; a new proposal gets a new key.
  * - Nothing here places an order. Pat places it at the broker.
@@ -30,6 +32,7 @@ import {
 } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 
+import { toConflictIfRaced } from './research.helper';
 import { PAT_TICKET_CONFIG, PatTicketConfig } from './ticket.config';
 import {
   DecidePatTradeTicketDto,
@@ -39,6 +42,7 @@ import {
 import {
   getTicketContentHash,
   getTicketProblems,
+  PatTicketAccount,
   PatTicketContent,
   toTradeTicket
 } from './ticket.helper';
@@ -65,11 +69,11 @@ export class PatTicketService {
       where: { userId }
     });
 
-    const accountNames = await this.getAccountNames(userId);
+    const accounts = await this.getAccounts(userId);
 
     const tickets = rows
       .map((row) => {
-        return toTradeTicket(row, accountNames);
+        return toTradeTicket(row, accounts);
       })
       .sort((a, b) => {
         return STATUS_ORDER[a.status] - STATUS_ORDER[b.status];
@@ -93,7 +97,7 @@ export class PatTicketService {
       throw new NotFoundException(`No ticket ${key}`);
     }
 
-    return toTradeTicket(row, await this.getAccountNames(userId));
+    return toTradeTicket(row, await this.getAccounts(userId));
   }
 
   /**
@@ -109,11 +113,23 @@ export class PatTicketService {
     key: string;
     userId: string;
   }): Promise<PatTradeTicketUpsertResponse> {
+    const { notes, problems: citationProblems } = await this.getCitedNotes({
+      citations: data.citations,
+      userId
+    });
+
     const content: PatTicketContent = {
+      // The revision and hash of each cited note, so that a decision fails
+      // if the note changes before Pat decides
       citations: data.citations.map(({ label, noteKey, url }) => {
+        const note = noteKey ? notes.get(noteKey) : undefined;
+
         return {
           label,
           ...(noteKey ? { noteKey } : {}),
+          ...(note
+            ? { noteRevision: note.revision, noteSha256: note.sha256 }
+            : {}),
           ...(url ? { url } : {})
         };
       }),
@@ -146,10 +162,7 @@ export class PatTicketService {
     const problems = [
       ...getTicketProblems(content),
       ...(await this.getAccountProblems({ legs: content.legs, userId })),
-      ...(await this.getCitationProblems({
-        citations: content.citations,
-        userId
-      }))
+      ...citationProblems
     ];
 
     if (problems.length > 0) {
@@ -174,16 +187,19 @@ export class PatTicketService {
     });
 
     if (!existing) {
-      const { revision } = await this.prismaService.patTradeTicket.create({
-        data: { ...values, key, status: 'PROPOSED', userId },
-        select: { revision: true }
-      });
+      try {
+        await this.prismaService.patTradeTicket.create({
+          data: { ...values, key, status: 'PROPOSED', userId }
+        });
+      } catch (error) {
+        throw toConflictIfRaced(error, `Ticket ${key}`);
+      }
 
       return {
         changed: true,
         created: true,
         key,
-        revision,
+        revision: 1,
         sha256,
         status: 'PROPOSED'
       };
@@ -250,6 +266,35 @@ export class PatTicketService {
     }
 
     if (data.decision === 'APPROVED') {
+      // A cited note which changed after the ticket was published would let
+      // Pat approve by a memo which the ticket was not built on. A rejection
+      // places nothing, so it stays possible. A note published between this
+      // check and the transition counts as published after the approval:
+      // the approval names the ticket's hash, which pins the note hashes
+      // which Pat approved by.
+      const { notes } = await this.getCitedNotes({
+        citations: ticket.citations,
+        userId
+      });
+
+      const changedNotes = ticket.citations.filter(
+        ({ noteKey, noteSha256 }) => {
+          return noteKey && notes.get(noteKey)?.sha256 !== noteSha256;
+        }
+      );
+
+      if (changedNotes.length > 0) {
+        throw new ConflictException(
+          `The cited ${changedNotes
+            .map(({ noteKey }) => {
+              return noteKey;
+            })
+            .join(
+              ', '
+            )} changed or was deleted after ticket ${key} was published. Claude has to publish the ticket again before you approve it.`
+        );
+      }
+
       // The list of the accounts can have changed since the ticket was published
       const problems = await this.getAccountProblems({
         legs: ticket.legs,
@@ -370,15 +415,15 @@ export class PatTicketService {
     }
   }
 
-  private async getAccountNames(userId: string) {
+  private async getAccounts(userId: string) {
     const accounts = await this.prismaService.account.findMany({
-      select: { id: true, name: true },
+      select: { currency: true, id: true, name: true },
       where: { userId }
     });
 
-    return new Map(
-      accounts.map(({ id, name }) => {
-        return [id, name ?? null];
+    return new Map<string, PatTicketAccount>(
+      accounts.map(({ currency, id, name }) => {
+        return [id, { currency: currency ?? null, name: name ?? null }];
       })
     );
   }
@@ -390,18 +435,18 @@ export class PatTicketService {
     legs: { accountId: string }[];
     userId: string;
   }) {
-    const accountNames = await this.getAccountNames(userId);
+    const accounts = await this.getAccounts(userId);
 
     return legs.flatMap(({ accountId }, index) => {
       const leg = `Leg ${index + 1}`;
 
-      if (!accountNames.has(accountId)) {
+      if (!accounts.has(accountId)) {
         return [`${leg}: no account ${accountId} of this user`];
       }
 
       if (!this.config.accountIds.includes(accountId)) {
         return [
-          `${leg}: account ${accountNames.get(accountId) ?? accountId} is not in PAT_TICKET_ACCOUNT_IDS, the accounts which tickets may trade in`
+          `${leg}: account ${accounts.get(accountId)?.name ?? accountId} is not in PAT_TICKET_ACCOUNT_IDS, the accounts which tickets may trade in`
         ];
       }
 
@@ -409,7 +454,11 @@ export class PatTicketService {
     });
   }
 
-  private async getCitationProblems({
+  /**
+   * Gives the revision and hash of each cited research note, and a problem
+   * for each cited key which has no note
+   */
+  private async getCitedNotes({
     citations,
     userId
   }: {
@@ -424,27 +473,28 @@ export class PatTicketService {
       )
     ];
 
-    if (noteKeys.length === 0) {
-      return [];
-    }
+    const rows =
+      noteKeys.length > 0
+        ? await this.prismaService.patResearchNote.findMany({
+            select: { key: true, revision: true, sha256: true },
+            where: { key: { in: noteKeys }, userId }
+          })
+        : [];
 
-    const notes = await this.prismaService.patResearchNote.findMany({
-      select: { key: true },
-      where: { key: { in: noteKeys }, userId }
-    });
-
-    const publishedKeys = new Set(
-      notes.map(({ key }) => {
-        return key;
+    const notes = new Map(
+      rows.map(({ key, revision, sha256 }) => {
+        return [key, { revision, sha256 }];
       })
     );
 
-    return noteKeys
+    const problems = noteKeys
       .filter((noteKey) => {
-        return !publishedKeys.has(noteKey);
+        return !notes.has(noteKey);
       })
       .map((noteKey) => {
         return `Citation of ${noteKey}: no research note with this key; publish it first`;
       });
+
+    return { notes, problems };
   }
 }

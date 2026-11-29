@@ -16,6 +16,7 @@ import {
   HttpException,
   Inject,
   Param,
+  ParseIntPipe,
   Put,
   UseGuards
 } from '@nestjs/common';
@@ -60,6 +61,32 @@ export class PatResearchController {
     }
 
     return note;
+  }
+
+  /** Gives the note as it was at the revision, also after a delete */
+  @Get(':key/revisions/:revision')
+  @HasPermission(permissions.accessAdminControl)
+  @UseGuards(AuthGuard('jwt'), HasPermissionGuard)
+  public async getNoteRevision(
+    @Param('key') key: string,
+    @Param('revision', ParseIntPipe) revision: number
+  ) {
+    this.assertKey(key);
+
+    const noteRevision = await this.patResearchService.getNoteRevision({
+      key,
+      revision,
+      userId: this.request.user.id
+    });
+
+    if (!noteRevision) {
+      throw new HttpException(
+        getReasonPhrase(StatusCodes.NOT_FOUND),
+        StatusCodes.NOT_FOUND
+      );
+    }
+
+    return noteRevision;
   }
 
   /** Publishes the note, or replaces its content */

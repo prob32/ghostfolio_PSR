@@ -1,7 +1,6 @@
 import type { PatTradeTicket } from '@ghostfolio/common/pat/research';
 
 export interface PatSchwabOrderDialogParams {
-  baseCurrency?: string;
   deviceType: string;
   locale?: string;
   ticket: PatTradeTicket;

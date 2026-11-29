@@ -61,6 +61,9 @@
               {{ step.orderType }}
               @if (step.limitPrice) {
                 , limit price <code>{{ step.limitPrice }}</code>
+                @if (step.priceCurrency) {
+                  {{ step.priceCurrency }}
+                }
               }
             </dd>
             <dt>Timing</dt>

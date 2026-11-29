@@ -15,11 +15,16 @@ import type {
   PatTradeTicket
 } from '@ghostfolio/common/pat/research';
 
-import {
-  DataSource,
-  PatTradeTicket as PatTradeTicketRow
-} from '@prisma/client';
+import { PatTradeTicket as PatTradeTicketRow } from '@prisma/client';
 import { createHash } from 'node:crypto';
+
+import { isDataSource } from './research.helper';
+
+/** Name and currency of an account of the user */
+export interface PatTicketAccount {
+  currency: string | null;
+  name: string | null;
+}
 
 /** The content of a ticket, which its hash covers */
 export interface PatTicketContent {
@@ -41,6 +46,23 @@ function isOneOf<T extends string>(values: readonly T[], value: unknown) {
  * Gives the rules which the legs and citations break, which the validation of
  * single fields cannot see, e.g. "Leg 1: ALL is only for SELL"
  */
+/**
+ * The decimals which the Schwab instructions show exactly: shares to 3
+ * places, money to 2 and a limit price to 4. More would be rounded on the
+ * order ticket, which could sell more shares or buy at a higher limit than
+ * Pat approved.
+ */
+const MAX_DECIMALS = { AMOUNT: 2, LIMIT_PRICE: 4, SHARES: 3 } as const;
+
+function hasAtMostDecimals(value: number, decimals: number) {
+  const scaled = value * 10 ** decimals;
+
+  // The tolerance absorbs the error of floating point, e.g. 0.29 * 100
+  return (
+    Math.abs(scaled - Math.round(scaled)) < 1e-9 * Math.max(1, Math.abs(scaled))
+  );
+}
+
 export function getTicketProblems({
   citations,
   legs
@@ -64,6 +86,25 @@ export function getTicketProblems({
 
     if (sizing.type === 'FRACTION' && sizing.value > 1) {
       problems.push(`${leg}: FRACTION is at most 1 (all of the position)`);
+    }
+
+    if (
+      (sizing.type === 'AMOUNT' || sizing.type === 'SHARES') &&
+      sizing.value !== undefined &&
+      !hasAtMostDecimals(sizing.value, MAX_DECIMALS[sizing.type])
+    ) {
+      problems.push(
+        `${leg}: ${sizing.type} has at most ${MAX_DECIMALS[sizing.type]} decimals`
+      );
+    }
+
+    if (
+      limitPrice !== undefined &&
+      !hasAtMostDecimals(limitPrice, MAX_DECIMALS.LIMIT_PRICE)
+    ) {
+      problems.push(
+        `${leg}: limitPrice has at most ${MAX_DECIMALS.LIMIT_PRICE} decimals`
+      );
     }
 
     if (orderType === 'LIMIT' && limitPrice === undefined) {
@@ -92,9 +133,17 @@ export function getTicketProblems({
  */
 export function getTicketContentHash(content: PatTicketContent) {
   const canonical = [
-    content.citations.map(({ label, noteKey, url }) => {
-      return [label, noteKey ?? null, url ?? null];
-    }),
+    content.citations.map(
+      ({ label, noteKey, noteRevision, noteSha256, url }) => {
+        return [
+          label,
+          noteKey ?? null,
+          noteRevision ?? null,
+          noteSha256 ?? null,
+          url ?? null
+        ];
+      }
+    ),
     content.executionNotes,
     content.legs.map((leg) => {
       return [
@@ -131,8 +180,7 @@ export function parseLegs(value: unknown): PatTicketLeg[] {
     if (
       typeof leg.accountId !== 'string' ||
       !isOneOf(PAT_TICKET_ACTIONS, leg.action) ||
-      typeof leg.dataSource !== 'string' ||
-      !(leg.dataSource in DataSource) ||
+      !isDataSource(leg.dataSource) ||
       !isOneOf(PAT_TICKET_ORDER_TYPES, leg.orderType) ||
       !isOneOf(PAT_TICKET_SIZING_TYPES, sizing.type) ||
       typeof leg.symbol !== 'string' ||
@@ -145,7 +193,7 @@ export function parseLegs(value: unknown): PatTicketLeg[] {
       {
         accountId: leg.accountId,
         action: leg.action,
-        dataSource: leg.dataSource as DataSource,
+        dataSource: leg.dataSource,
         ...(typeof leg.limitPrice === 'number'
           ? { limitPrice: leg.limitPrice }
           : {}),
@@ -169,7 +217,8 @@ export function parseCitations(value: unknown): PatTicketCitation[] {
   }
 
   return value.flatMap((entry) => {
-    const { label, noteKey, url } = (entry ?? {}) as Record<string, unknown>;
+    const { label, noteKey, noteRevision, noteSha256, url } = (entry ??
+      {}) as Record<string, unknown>;
 
     if (typeof label !== 'string') {
       return [];
@@ -179,6 +228,8 @@ export function parseCitations(value: unknown): PatTicketCitation[] {
       {
         label,
         ...(typeof noteKey === 'string' ? { noteKey } : {}),
+        ...(typeof noteRevision === 'number' ? { noteRevision } : {}),
+        ...(typeof noteSha256 === 'string' ? { noteSha256 } : {}),
         ...(typeof url === 'string' ? { url } : {})
       }
     ];
@@ -193,7 +244,7 @@ export function toTicketStatus(status: string): PatTicketStatus {
 
 export function toTradeTicket(
   row: PatTradeTicketRow,
-  accountNames: Map<string, string | null>
+  accounts: Map<string, PatTicketAccount>
 ): PatTradeTicket {
   return {
     citations: parseCitations(row.citations),
@@ -203,7 +254,13 @@ export function toTradeTicket(
     executionNotes: row.executionNotes,
     key: row.key,
     legs: parseLegs(row.legs).map((leg) => {
-      return { ...leg, accountName: accountNames.get(leg.accountId) ?? null };
+      const account = accounts.get(leg.accountId);
+
+      return {
+        ...leg,
+        accountCurrency: account?.currency ?? null,
+        accountName: account?.name ?? null
+      };
     }),
     placedAt: row.placedAt?.toISOString() ?? null,
     placedNote: row.placedNote ?? null,

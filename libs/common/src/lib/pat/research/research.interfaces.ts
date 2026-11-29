@@ -34,6 +34,11 @@ export interface PatResearchNoteSummary {
   kind: PatResearchKind;
   links: PatResearchLink[];
   revision: number;
+  /**
+   * Hash of the content, which tells whether a publish changed anything and
+   * whether a ticket cites the current content
+   */
+  sha256: string;
   /** Where the full research lives, e.g. the path of an evidence pack */
   source: string | null;
   status: PatResearchStatus | null;
@@ -45,7 +50,17 @@ export interface PatResearchNoteSummary {
 export interface PatResearchNote extends PatResearchNoteSummary {
   /** Markdown */
   body: string;
-  /** Hash of the content, which tells whether a publish changed anything */
+}
+
+/** A note as it was at one revision */
+export interface PatResearchNoteRevision {
+  content: Omit<
+    PatResearchNote,
+    'createdAt' | 'key' | 'revision' | 'sha256' | 'updatedAt'
+  >;
+  createdAt: string;
+  key: string;
+  revision: number;
   sha256: string;
 }
 

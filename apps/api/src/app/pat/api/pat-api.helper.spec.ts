@@ -195,13 +195,22 @@ describe('getRoutePolicy', () => {
   });
 
   it('lets the tools propose and withdraw a trade ticket', () => {
-    expect(getRoutePolicy(route('PUT', '/v1/pat/tickets/:key')).kind).toBe(
-      'write'
-    );
-    expect(
-      getRoutePolicy(route('POST', '/v1/pat/tickets/:key/withdraw')).kind
-    ).toBe('write');
+    expect(getRoutePolicy(route('PUT', '/v1/pat/tickets/:key'))).toMatchObject({
+      irreversible: false,
+      kind: 'write'
+    });
     expect(getRoutePolicy(route('GET', '/v1/pat/tickets')).kind).toBe('read');
+  });
+
+  // The export which the tools keep as a backup holds no research or tickets
+  it.each([
+    ['DELETE', '/v1/pat/research/:key'],
+    ['POST', '/v1/pat/tickets/:key/withdraw']
+  ] as const)('needs a confirmation for %s %s', (method, path) => {
+    expect(getRoutePolicy(route(method, path))).toMatchObject({
+      irreversible: true,
+      kind: 'write'
+    });
   });
 
   it('keeps the routes of the user which hold no credential', () => {
