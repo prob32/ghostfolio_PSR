@@ -37,6 +37,13 @@ runs on a private server that only the tailnet can reach.
 - **Image build** (`.github/workflows/pat-docker-image.yml`): every push to
   `pat` publishes `ghcr.io/prob32/ghostfolio_psr:pat`. The server only pulls
   the image and never builds it.
+- **Updates in the browser** (`apps/client/src/app/pat/pat-app-update.ts`):
+  Ghostfolio runs as an offline app, and its service worker kept showing the
+  saved version after a deploy until the page was loaded once more. The
+  client now asks for a new version when it opens. If one is ready within 30
+  seconds and the user has not typed, clicked or scrolled yet, the page
+  reloads. Otherwise, e.g. when another tab finds the new version, a snack bar
+  offers Reload, so a half-written form is not lost.
 
 ## Keeping up with upstream
 
@@ -47,9 +54,10 @@ runs on a private server that only the tailnet can reach.
   `apps/client/src/app/pat`, `libs/common/src/lib/pat`) and its own tables
   (`Pat*` in `prisma/schema.prisma`). The only edits to upstream files are the
   import of `PatModule` in `app.module.ts`, the appended models in the schema,
-  and the Research tab and route spread into `portfolio-page.component.ts`
-  and `portfolio-page.routes.ts`, each marked `Fork (prob32/ghostfolio_PSR)`,
-  so that merges stay small. A new feature of the fork goes into `PatModule`.
+  the Research tab and route spread into `portfolio-page.component.ts`
+  and `portfolio-page.routes.ts`, and `providePatAppUpdate()` in the client's
+  `main.ts`, each marked `Fork (prob32/ghostfolio_PSR)`, so that merges stay
+  small. A new feature of the fork goes into `PatModule`.
 - The routes of the fork are part of the route security snapshot
   (`apps/api/src/app/__snapshots__/app.module.spec.ts.snap`). After a merge
   of upstream, regenerate it with `--updateSnapshot` and check that every
