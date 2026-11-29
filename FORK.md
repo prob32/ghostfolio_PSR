@@ -17,6 +17,12 @@ runs on a private server that only the tailnet can reach.
   sectors, countries and top holdings of a fund, and price history with
   return, volatility, drawdown and dividends. They read public market data
   through Ghostfolio's data providers and store nothing.
+- **Full API tools for Claude** (`apps/api/src/app/pat/api`): tools of the
+  model context protocol which reach every route of the REST API, admin
+  included, as the user who granted the access, with a dry run, a backup and
+  an audit log for each write, and a paced gather of the market data, one
+  symbol at a time. Off unless an access is named in `PAT_API_ACCESS_ALIASES`.
+  See below.
 - **Fund look-through** (`apps/api/src/app/pat/fund-look-through`): Yahoo
   knows no countries of many ETFs, e.g. those of Dimensional, which leaves
   the regions of the portfolio mostly unknown. Once a month it reads the
@@ -40,6 +46,12 @@ runs on a private server that only the tailnet can reach.
   (`apps/api/src/app/__snapshots__/app.module.spec.ts.snap`). After a merge
   of upstream, regenerate it with `--updateSnapshot` and check that every
   route of the fork still needs `accessAdminControl`.
+- The full API tools read the routes from the running application, so a new
+  route of upstream is reachable without a change of the fork. The routes
+  they refuse are listed in `pat-api-route-catalog.service.spec.ts`; a new
+  route of credentials shows there as a failing test after a merge. Add its
+  path to `CREDENTIAL_PATH_PREFIXES` or `CREDENTIAL_ROUTES` in
+  `pat-api.helper.ts`.
 
 ## Configuration of the SimpleFIN connector
 
@@ -125,11 +137,85 @@ matches is retired on its own 3 days after it posts.
   and `POST /api/v1/pat/fund-look-through/refresh` runs it now, both for
   admins only.
 
+## Full API tools for Claude
+
+Eight tools of the model context protocol, next to the tools of upstream:
+
+| Tool                           | What it does                                                                                      |
+| ------------------------------ | ------------------------------------------------------------------------------------------------- |
+| `list-ghostfolio-api-routes`   | Lists every route of the REST API with its permission and how the tools treat it                  |
+| `call-ghostfolio-api`          | Calls any route: a GET at once, a write as a dry run unless `dryRun` is false                     |
+| `gather-symbol-history`        | Gathers the historical market data of up to 50 symbols, one at a time (dry run by default)        |
+| `get-gather-status`            | Shows the runs of the gather, the memory of the server and the counts of the data gathering queue |
+| `create-ghostfolio-backup`     | Keeps an export of the portfolio                                                                  |
+| `list-ghostfolio-backups`      | Lists the backups, the last 50 are kept                                                           |
+| `get-ghostfolio-backup`        | Gives a backup, which `POST /api/v1/import` brings back                                           |
+| `get-ghostfolio-api-audit-log` | Gives the audit log of the writes and the dry runs                                                |
+
+How they work: `call-ghostfolio-api` sends the call to the REST API of the
+same instance over the loopback interface, with a token of two minutes for
+the user who granted the access. The routes apply their own guards,
+permissions and validation, as for the app, so the tools reach exactly what
+that user reaches in the app. The token is never given to the caller, logged
+or stored, and `PAT_API_BASE_URL` has to be a loopback address.
+
+Who can use them: the transport lists them only for an access of the type MCP
+with the permission "View and manage", and a tool runs only if the alias of
+that access is one of `PAT_API_ACCESS_ALIASES` as well. Any other access,
+e.g. a read-only one, keeps exactly the tools it has today.
+
+Guardrails:
+
+- A write (POST, PUT, PATCH, DELETE, and the GET routes which change data)
+  is a dry run by default, which sends nothing and is written to the audit
+  log. `POST /api/v1/import` validates in Ghostfolio with `dryRun=true`.
+- A write which runs needs a `reason` of at least 10 characters. Before it is
+  sent, an export of the portfolio is kept in `PatApiBackup`; without a
+  backup, nothing is sent. An unchanged portfolio reuses its last backup.
+- `DELETE /activities`, `DELETE /user`, `DELETE /users/:id`,
+  `DELETE /user/:id` and `DELETE /admin/profile-data/:dataSource/:symbol`
+  also need their method and path once more in `confirm`.
+- Each write and each dry run is written to `PatApiAuditLog` with its route,
+  query, body (secrets replaced), reason, status, duration and backup.
+- Routes of credentials (accesses, API keys, security tokens, sign-ins) are
+  refused, so that no token reaches a transcript, and the values of secrets
+  in responses are replaced.
+- The bulk gathers (`POST /admin/gather`, `/admin/gather/max`,
+  `/admin/gather/profile-data` and `/admin/gather/:dataSource/:symbol`) are
+  refused in favor of `gather-symbol-history`. "Gather All Historical Market
+  Data" ran Ghostfolio out of memory on the server, which has to keep Home
+  Assistant up.
+
+`gather-symbol-history` runs a single worker for all callers. Before each
+symbol it waits until the data gathering queue has no job in progress or
+waiting (e.g. of the nightly gather) and until the memory suffices: the heap
+of Ghostfolio at most 75% of its limit, the container at most 85% of its
+limit, and at least `PAT_API_GATHER_MIN_HOST_MEMORY_MB` available on the
+host. If that takes longer than 10 minutes, it stops the remaining symbols.
+It waits for each job to end, checks the stored prices (a lost job shows as
+`failed`, a provider without older prices as `partial`) and pauses 5 seconds
+between two symbols. The runs are kept in memory, so a restart forgets them;
+gathering a symbol again is harmless.
+
+| Variable                            | Default                    | Meaning                                                          |
+| ----------------------------------- | -------------------------- | ---------------------------------------------------------------- |
+| `PAT_API_ACCESS_ALIASES`            | (unset: off)               | Comma-separated aliases of the accesses which may use the tools  |
+| `PAT_API_BASE_URL`                  | `http://127.0.0.1:${PORT}` | Origin of the REST API of this instance, a loopback address only |
+| `PAT_API_GATHER_MIN_HOST_MEMORY_MB` | `400`                      | Memory the host has to keep available while the gather runs      |
+
+To turn them off, clear `PAT_API_ACCESS_ALIASES` and restart, or delete the
+access. The tables `PatApiAuditLog` and `PatApiBackup` stay.
+
 ## Safety
 
 - The connector only issues `GET /accounts`, which cannot move money, and
   never logs the access URL.
-- Nothing in the fork can place a trade.
+- Nothing in the fork can place a trade. Ghostfolio tracks a portfolio and
+  cannot move money, so the worst case of a wrong write of the full API tools
+  is a wrong ledger, which a backup restores.
+- The full API tools call only the REST API of the same instance over the
+  loopback interface, refuse the routes of credentials and the bulk gathers,
+  and keep a backup and an entry of the audit log for each write.
 - The fund look-through only reads public data of `data.sec.gov` and
   `www.sec.gov`. It refuses any other host and sends nothing about the
   portfolio.
