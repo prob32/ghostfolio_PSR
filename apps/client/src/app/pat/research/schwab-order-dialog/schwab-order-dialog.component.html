@@ -1,0 +1,123 @@
+<gf-dialog-header
+  position="center"
+  [deviceType]="data.deviceType"
+  [title]="'Place ' + data.ticket.key + ' at Schwab'"
+  (closeButtonClicked)="onClose()"
+/>
+
+<div class="flex-grow-1" mat-dialog-content>
+  <p>
+    Ghostfolio cannot place orders. Enter each order below on schwab.com, in
+    this order. The share counts come from your holdings in Ghostfolio, so check
+    them against the position at Schwab before you place an order.
+  </p>
+
+  @if (data.ticket.executionNotes) {
+    <div class="gf-pat-box mb-3 p-3">
+      <h3 class="h6">Notes on this trade</h3>
+      <markdown class="d-block" [data]="data.ticket.executionNotes" />
+    </div>
+  }
+
+  <ol class="gf-pat-steps">
+    <li class="mb-3">
+      Sign in at schwab.com and open the trade ticket for stocks and ETFs (Trade
+      menu).
+    </li>
+
+    @if (steps() === undefined) {
+      <li class="mb-3">
+        <ngx-skeleton-loader
+          animation="pulse"
+          [theme]="{ height: '6rem', width: '100%' }"
+        />
+      </li>
+    } @else {
+      @for (step of steps(); track $index) {
+        <li class="mb-3">
+          <div class="fw-bold mb-2">
+            Order {{ $index + 1 }}: {{ step.action }} {{ step.symbol }}
+          </div>
+          <dl class="gf-pat-fields mb-2">
+            <dt>Account</dt>
+            <dd>{{ step.account }}</dd>
+            <dt>Action</dt>
+            <dd>{{ step.action }}</dd>
+            <dt>Symbol</dt>
+            <dd>
+              <code>{{ step.symbol }}</code>
+            </dd>
+            <dt>Quantity</dt>
+            <dd>
+              @if (step.quantity) {
+                <code>{{ step.quantity }}</code> shares
+              } @else {
+                Work it out at Schwab (see below)
+              }
+              <div class="gf-pat-detail">{{ step.detail }}</div>
+            </dd>
+            <dt>Order type</dt>
+            <dd>
+              {{ step.orderType }}
+              @if (step.limitPrice) {
+                , limit price <code>{{ step.limitPrice }}</code>
+              }
+            </dd>
+            <dt>Timing</dt>
+            <dd>{{ step.timing }}</dd>
+          </dl>
+          @if (step.note) {
+            <p class="gf-pat-detail mb-2">{{ step.note }}</p>
+          }
+          <p class="mb-0">
+            Review the order, check the estimated amount, place it and write
+            down the order number.
+          </p>
+        </li>
+      }
+    }
+
+    <li class="mb-3">
+      A sale settles one business day later. In a cash account you can buy with
+      its proceeds right away, but selling those new shares before the sale
+      settles is a good-faith violation.
+    </li>
+
+    <li>
+      When every order is in, mark the ticket as placed. The daily SimpleFIN
+      sync then books the trades in Ghostfolio.
+    </li>
+  </ol>
+
+  @if (data.ticket.status === 'APPROVED') {
+    <mat-form-field appearance="outline" class="w-100">
+      <mat-label>Order numbers or a note (optional)</mat-label>
+      <textarea
+        matInput
+        rows="2"
+        [value]="placedNote()"
+        (input)="onPlacedNoteChange($event)"
+      ></textarea>
+    </mat-form-field>
+    <div class="d-flex justify-content-end">
+      <button
+        color="primary"
+        mat-flat-button
+        type="button"
+        [disabled]="isSubmitting()"
+        (click)="onMarkPlaced()"
+      >
+        Mark as placed
+      </button>
+    </div>
+  }
+
+  @if (error()) {
+    <p class="mt-2 text-danger">{{ error() }}</p>
+  }
+</div>
+
+<gf-dialog-footer
+  [deviceType]="data.deviceType"
+  (closeButtonClicked)="onClose()"
+/>

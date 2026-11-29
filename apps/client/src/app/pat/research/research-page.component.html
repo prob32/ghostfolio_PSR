@@ -1,0 +1,371 @@
+<div class="container">
+  <div class="row">
+    <div class="col">
+      <h2 class="d-none d-sm-block h3 mb-3 text-center">Research</h2>
+      <p class="text-body-secondary">
+        Trades which Claude proposes, each with its reasoning and sources. You
+        approve or reject them here. Nothing here places an order: you place an
+        approved one at Schwab.
+      </p>
+
+      @if (loadError()) {
+        <p class="text-danger">{{ loadError() }}</p>
+      }
+
+      <h3 class="h5 mb-3">Trade tickets</h3>
+      <mat-button-toggle-group
+        aria-label="Filter the trade tickets"
+        class="mb-3"
+        [hideSingleSelectionIndicator]="true"
+        [value]="ticketFilter()"
+        (change)="ticketFilter.set($event.value)"
+      >
+        @for (option of ticketFilters; track option.value) {
+          <mat-button-toggle [value]="option.value"
+            >{{ option.label }} ({{
+              ticketCounts()[option.value]
+            }})</mat-button-toggle
+          >
+        }
+      </mat-button-toggle-group>
+
+      @if (tickets() === undefined) {
+        <ngx-skeleton-loader
+          animation="pulse"
+          class="d-block mb-5"
+          [theme]="{ height: '3rem', width: '100%' }"
+        />
+      } @else if (filteredTickets().length === 0) {
+        <p class="mb-5 text-body-secondary">No tickets in this list.</p>
+      } @else {
+        <mat-accordion class="d-block mb-5" [multi]="true">
+          @for (ticket of filteredTickets(); track ticket.key) {
+            <mat-expansion-panel>
+              <mat-expansion-panel-header>
+                <mat-panel-title class="gf-pat-panel-title">
+                  <span class="gf-pat-key me-2">{{ ticket.key }}</span>
+                  <span class="text-truncate">{{ ticket.title }}</span>
+                </mat-panel-title>
+                <mat-panel-description
+                  class="gf-pat-panel-description justify-content-end"
+                >
+                  <span class="d-none d-md-inline me-2 text-truncate">{{
+                    getLegSummary(ticket)
+                  }}</span>
+                  <span
+                    class="badge gf-pat-status"
+                    [class]="getStatusClass(ticket.status)"
+                    >{{ ticket.status }}</span
+                  >
+                </mat-panel-description>
+              </mat-expansion-panel-header>
+
+              <ng-template matExpansionPanelContent>
+                <p class="mb-1">{{ ticket.summary }}</p>
+                <p class="gf-pat-meta mb-3">
+                  Revision {{ ticket.revision }} · proposed
+                  {{ ticket.createdAt | date: 'mediumDate' }} · updated
+                  {{ ticket.updatedAt | date: 'medium' }}
+                </p>
+
+                <h4 class="h6">Orders</h4>
+                <div class="mb-3 overflow-auto">
+                  <table class="gf-pat-legs w-100">
+                    <thead>
+                      <tr>
+                        <th>Action</th>
+                        <th>Symbol</th>
+                        <th>Account</th>
+                        <th>Size</th>
+                        <th>Order</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      @for (leg of ticket.legs; track $index) {
+                        <tr>
+                          <td>{{ leg.action }}</td>
+                          <td>
+                            <a
+                              queryParamsHandling="merge"
+                              [queryParams]="{
+                                dataSource: leg.dataSource,
+                                holdingDetailDialog: true,
+                                symbol: leg.symbol
+                              }"
+                              [routerLink]="[]"
+                              >{{ leg.symbol }}</a
+                            >
+                          </td>
+                          <td>{{ leg.accountName ?? leg.accountId }}</td>
+                          <td>{{ getLegSize(leg) }}</td>
+                          <td>
+                            @if (leg.orderType === 'LIMIT') {
+                              Limit at {{ leg.limitPrice }}
+                            } @else {
+                              Market
+                            }
+                            · {{ leg.timeInForce }}
+                          </td>
+                        </tr>
+                        @if (leg.note) {
+                          <tr>
+                            <td class="small text-body-secondary" colspan="5">
+                              {{ leg.note }}
+                            </td>
+                          </tr>
+                        }
+                      }
+                    </tbody>
+                  </table>
+                </div>
+
+                <h4 class="h6">Reasoning</h4>
+                <markdown
+                  class="d-block gf-pat-markdown mb-3"
+                  [data]="ticket.reasoning"
+                />
+
+                <h4 class="h6">Sources</h4>
+                <ul class="mb-3">
+                  @for (citation of ticket.citations; track $index) {
+                    <li>
+                      @if (citation.noteKey) {
+                        <button
+                          class="gf-pat-link"
+                          type="button"
+                          (click)="onOpenCitedNote(citation.noteKey)"
+                        >
+                          {{ citation.label }}
+                        </button>
+                        <span class="gf-pat-meta ms-1">{{
+                          citation.noteKey
+                        }}</span>
+                      } @else {
+                        {{ citation.label }}
+                      }
+                      @if (citation.url) {
+                        <a
+                          class="ms-2"
+                          rel="noopener noreferrer"
+                          target="_blank"
+                          [href]="citation.url"
+                          >Open</a
+                        >
+                      }
+                    </li>
+                  }
+                </ul>
+
+                @if (ticket.executionNotes) {
+                  <h4 class="h6">How to execute</h4>
+                  <markdown
+                    class="d-block gf-pat-markdown mb-3"
+                    [data]="ticket.executionNotes"
+                  />
+                }
+
+                <div class="gf-pat-decision p-3">
+                  @switch (ticket.status) {
+                    @case ('PROPOSED') {
+                      <mat-form-field appearance="outline" class="w-100">
+                        <mat-label
+                          >Note with your decision (optional)</mat-label
+                        >
+                        <textarea
+                          matInput
+                          rows="2"
+                          [value]="decisionNotes()[ticket.key] ?? ''"
+                          (input)="onDecisionNoteChange(ticket.key, $event)"
+                        ></textarea>
+                      </mat-form-field>
+                      <div class="d-flex flex-wrap gap-2 justify-content-end">
+                        <button
+                          mat-stroked-button
+                          type="button"
+                          [disabled]="submittingKey() === ticket.key"
+                          (click)="onDecide(ticket, 'REJECTED')"
+                        >
+                          Reject
+                        </button>
+                        <button
+                          color="primary"
+                          mat-flat-button
+                          type="button"
+                          [disabled]="submittingKey() === ticket.key"
+                          (click)="onDecide(ticket, 'APPROVED')"
+                        >
+                          Approve revision {{ ticket.revision }}
+                        </button>
+                      </div>
+                    }
+                    @case ('APPROVED') {
+                      <p class="mb-2">
+                        You approved revision {{ ticket.revision }} on
+                        {{ ticket.decidedAt | date: 'medium' }}.
+                        @if (ticket.decisionNote) {
+                          Note: “{{ ticket.decisionNote }}”
+                        }
+                      </p>
+                      <button
+                        color="primary"
+                        mat-flat-button
+                        type="button"
+                        (click)="onOpenOrderDialog(ticket)"
+                      >
+                        How to place at Schwab
+                      </button>
+                    }
+                    @case ('PLACED') {
+                      <p class="mb-0">
+                        Approved {{ ticket.decidedAt | date: 'medium' }}, placed
+                        {{ ticket.placedAt | date: 'medium' }}.
+                        @if (ticket.placedNote) {
+                          Note: “{{ ticket.placedNote }}”
+                        }
+                      </p>
+                    }
+                    @case ('REJECTED') {
+                      <p class="mb-0">
+                        You rejected revision {{ ticket.revision }} on
+                        {{ ticket.decidedAt | date: 'medium' }}.
+                        @if (ticket.decisionNote) {
+                          Note: “{{ ticket.decisionNote }}”
+                        }
+                      </p>
+                    }
+                    @case ('WITHDRAWN') {
+                      <p class="mb-0">
+                        Claude withdrew this proposal on
+                        {{ ticket.withdrawnAt | date: 'medium' }}.
+                        @if (ticket.withdrawnNote) {
+                          Reason: “{{ ticket.withdrawnNote }}”
+                        }
+                      </p>
+                    }
+                  }
+                  @if (errors()[ticket.key]) {
+                    <p class="mb-0 mt-2 text-danger">
+                      {{ errors()[ticket.key] }}
+                    </p>
+                  }
+                </div>
+              </ng-template>
+            </mat-expansion-panel>
+          }
+        </mat-accordion>
+      }
+
+      <h3 class="h5 mb-3">Library</h3>
+      @if (noteKinds().length > 1) {
+        <mat-button-toggle-group
+          aria-label="Filter the research notes"
+          class="mb-3"
+          [hideSingleSelectionIndicator]="true"
+          [value]="noteKind()"
+          (change)="noteKind.set($event.value)"
+        >
+          <mat-button-toggle value="ALL">All</mat-button-toggle>
+          @for (option of noteKinds(); track option.value) {
+            <mat-button-toggle [value]="option.value">{{
+              option.label
+            }}</mat-button-toggle>
+          }
+        </mat-button-toggle-group>
+      }
+
+      @if (notes() === undefined) {
+        <ngx-skeleton-loader
+          animation="pulse"
+          class="d-block"
+          [theme]="{ height: '3rem', width: '100%' }"
+        />
+      } @else if (filteredNotes().length === 0) {
+        <p class="text-body-secondary">Nothing published yet.</p>
+      } @else {
+        <mat-accordion class="d-block mb-5" [multi]="true">
+          @for (note of filteredNotes(); track note.key) {
+            <mat-expansion-panel
+              [expanded]="expandedNoteKey() === note.key"
+              [id]="getNoteElementId(note.key)"
+              (closed)="onNoteClosed(note.key)"
+              (opened)="onNoteOpened(note.key)"
+            >
+              <mat-expansion-panel-header>
+                <mat-panel-title class="gf-pat-panel-title">
+                  <span class="gf-pat-key me-2">{{ note.key }}</span>
+                  <span class="text-truncate">{{ note.title }}</span>
+                </mat-panel-title>
+                <mat-panel-description
+                  class="gf-pat-panel-description justify-content-end"
+                >
+                  <span class="d-none d-md-inline me-2">{{
+                    note.updatedAt | date: 'mediumDate'
+                  }}</span>
+                  @if (note.status) {
+                    <span
+                      class="badge gf-pat-status"
+                      [class]="getStatusClass(note.status)"
+                      >{{ note.status }}</span
+                    >
+                  }
+                </mat-panel-description>
+              </mat-expansion-panel-header>
+
+              <ng-template matExpansionPanelContent>
+                <p class="mb-1">{{ note.summary }}</p>
+                <p class="gf-pat-meta mb-3">
+                  {{ note.kind }} · revision {{ note.revision }} · updated
+                  {{ note.updatedAt | date: 'medium' }}
+                  @if (note.asOf) {
+                    · ledger snapshot {{ note.asOf | date: 'medium' }}
+                  }
+                  @if (note.source) {
+                    · source <code>{{ note.source }}</code>
+                  }
+                </p>
+
+                @if (note.holdings.length > 0 || note.links.length > 0) {
+                  <div class="align-items-center d-flex flex-wrap gap-2 mb-3">
+                    @for (holding of note.holdings; track $index) {
+                      <a
+                        class="badge gf-pat-chip"
+                        queryParamsHandling="merge"
+                        [queryParams]="{
+                          dataSource: holding.dataSource,
+                          holdingDetailDialog: true,
+                          symbol: holding.symbol
+                        }"
+                        [routerLink]="[]"
+                        >{{ holding.symbol }}</a
+                      >
+                    }
+                    @for (link of note.links; track $index) {
+                      <a
+                        rel="noopener noreferrer"
+                        target="_blank"
+                        [href]="link.url"
+                        >{{ link.label }}</a
+                      >
+                    }
+                  </div>
+                }
+
+                @if (noteBodies()[note.key] === undefined) {
+                  <ngx-skeleton-loader
+                    animation="pulse"
+                    [theme]="{ height: '1rem', width: '100%' }"
+                  />
+                } @else {
+                  <markdown
+                    class="d-block gf-pat-markdown"
+                    [data]="noteBodies()[note.key]"
+                  />
+                }
+              </ng-template>
+            </mat-expansion-panel>
+          }
+        </mat-accordion>
+      }
+    </div>
+  </div>
+</div>

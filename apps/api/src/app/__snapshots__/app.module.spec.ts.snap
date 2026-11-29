@@ -184,6 +184,14 @@ exports[`AppModule should keep the security of each route 1`] = `
     "interceptors": [],
     "permission": "accessAdminControl",
   },
+  "DELETE /pat/research/:key": {
+    "guards": [
+      "AuthGuard('jwt')",
+      "HasPermissionGuard",
+    ],
+    "interceptors": [],
+    "permission": "accessAdminControl",
+  },
   "DELETE /platform/:id": {
     "allowDuringImpersonation": true,
     "guards": [
@@ -705,7 +713,39 @@ exports[`AppModule should keep the security of each route 1`] = `
     "interceptors": [],
     "permission": "accessAdminControl",
   },
+  "GET /pat/research": {
+    "guards": [
+      "AuthGuard('jwt')",
+      "HasPermissionGuard",
+    ],
+    "interceptors": [],
+    "permission": "accessAdminControl",
+  },
+  "GET /pat/research/:key": {
+    "guards": [
+      "AuthGuard('jwt')",
+      "HasPermissionGuard",
+    ],
+    "interceptors": [],
+    "permission": "accessAdminControl",
+  },
   "GET /pat/simplefin/status": {
+    "guards": [
+      "AuthGuard('jwt')",
+      "HasPermissionGuard",
+    ],
+    "interceptors": [],
+    "permission": "accessAdminControl",
+  },
+  "GET /pat/tickets": {
+    "guards": [
+      "AuthGuard('jwt')",
+      "HasPermissionGuard",
+    ],
+    "interceptors": [],
+    "permission": "accessAdminControl",
+  },
+  "GET /pat/tickets/:key": {
     "guards": [
       "AuthGuard('jwt')",
       "HasPermissionGuard",
@@ -1306,6 +1346,30 @@ exports[`AppModule should keep the security of each route 1`] = `
     "interceptors": [],
     "permission": "accessAdminControl",
   },
+  "POST /pat/tickets/:key/decision": {
+    "guards": [
+      "AuthGuard('jwt')",
+      "HasPermissionGuard",
+    ],
+    "interceptors": [],
+    "permission": "accessAdminControl",
+  },
+  "POST /pat/tickets/:key/placed": {
+    "guards": [
+      "AuthGuard('jwt')",
+      "HasPermissionGuard",
+    ],
+    "interceptors": [],
+    "permission": "accessAdminControl",
+  },
+  "POST /pat/tickets/:key/withdraw": {
+    "guards": [
+      "AuthGuard('jwt')",
+      "HasPermissionGuard",
+    ],
+    "interceptors": [],
+    "permission": "accessAdminControl",
+  },
   "POST /platform": {
     "allowDuringImpersonation": true,
     "guards": [
@@ -1464,6 +1528,22 @@ exports[`AppModule should keep the security of each route 1`] = `
   },
   "PUT /admin/settings/:key": {
     "allowDuringImpersonation": true,
+    "guards": [
+      "AuthGuard('jwt')",
+      "HasPermissionGuard",
+    ],
+    "interceptors": [],
+    "permission": "accessAdminControl",
+  },
+  "PUT /pat/research/:key": {
+    "guards": [
+      "AuthGuard('jwt')",
+      "HasPermissionGuard",
+    ],
+    "interceptors": [],
+    "permission": "accessAdminControl",
+  },
+  "PUT /pat/tickets/:key": {
     "guards": [
       "AuthGuard('jwt')",
       "HasPermissionGuard",

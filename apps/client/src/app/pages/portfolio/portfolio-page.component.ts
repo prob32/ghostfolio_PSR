@@ -1,3 +1,4 @@
+import { getPatPortfolioTabs } from '@ghostfolio/client/pat/pat-portfolio';
 import { UserService } from '@ghostfolio/client/services/user/user.service';
 import { User } from '@ghostfolio/common/interfaces';
 import { internalRoutes } from '@ghostfolio/common/routes/routes';
@@ -70,7 +71,9 @@ export class PortfolioPageComponent {
               iconName: 'scan-outline',
               label: internalRoutes.portfolio.subRoutes.xRay.title,
               routerLink: internalRoutes.portfolio.subRoutes.xRay.routerLink
-            }
+            },
+            // Fork (prob32/ghostfolio_PSR): Research tab
+            ...getPatPortfolioTabs(state.user)
           ];
           this.user = state.user;
         }

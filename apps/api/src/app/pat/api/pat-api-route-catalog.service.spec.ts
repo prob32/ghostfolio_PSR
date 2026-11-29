@@ -141,7 +141,7 @@ describe('the routes of the application', () => {
   });
 
   // A route which the tools refuse shows in the review as a change of this list
-  it('are reached by the full API tools except the routes of credentials, of API keys and of bulk gathers', () => {
+  it('are reached by the full API tools except the routes of credentials, of API keys, of bulk gathers and of the decisions on trade tickets', () => {
     const refusedRoutes = routes
       .filter((route) => {
         return getRoutePolicy(route).kind === 'refused';
@@ -174,6 +174,8 @@ describe('the routes of the application', () => {
       'POST /v1/auth/webauthn/verify-authentication',
       'GET /v1/data-providers/ghostfolio/asset-profile/:symbol',
       'GET /v1/data-providers/ghostfolio/markets',
+      'POST /v1/pat/tickets/:key/decision',
+      'POST /v1/pat/tickets/:key/placed',
       'GET /v1/public/:accessId/portfolio',
       'POST /v1/subscription/redeem-coupon',
       'GET /v1/subscription/stripe/callback',

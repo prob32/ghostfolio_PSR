@@ -186,6 +186,24 @@ describe('getRoutePolicy', () => {
     expect(getRoutePolicy(route(method, path)).kind).toBe('refused');
   });
 
+  // Claude proposes the trade tickets, hence only Pat may decide them
+  it.each([
+    ['POST', '/v1/pat/tickets/:key/decision'],
+    ['POST', '/v1/pat/tickets/:key/placed']
+  ] as const)('refuses the decision route %s %s', (method, path) => {
+    expect(getRoutePolicy(route(method, path)).kind).toBe('refused');
+  });
+
+  it('lets the tools propose and withdraw a trade ticket', () => {
+    expect(getRoutePolicy(route('PUT', '/v1/pat/tickets/:key')).kind).toBe(
+      'write'
+    );
+    expect(
+      getRoutePolicy(route('POST', '/v1/pat/tickets/:key/withdraw')).kind
+    ).toBe('write');
+    expect(getRoutePolicy(route('GET', '/v1/pat/tickets')).kind).toBe('read');
+  });
+
   it('keeps the routes of the user which hold no credential', () => {
     expect(getRoutePolicy(route('GET', '/v1/user')).kind).toBe('read');
     expect(getRoutePolicy(route('PUT', '/v1/user/setting')).kind).toBe('write');

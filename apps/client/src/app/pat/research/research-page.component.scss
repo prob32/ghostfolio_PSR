@@ -1,0 +1,115 @@
+:host {
+  --gf-pat-line: rgba(
+    var(--palette-foreground-divider),
+    var(--palette-foreground-divider-alpha)
+  );
+  --gf-pat-tint: rgba(var(--palette-foreground-text), 0.05);
+
+  display: block;
+
+  .gf-pat-chip {
+    background-color: var(--gf-pat-tint);
+    color: inherit;
+    font-weight: 500;
+    text-decoration: none;
+  }
+
+  .gf-pat-decision {
+    background-color: var(--gf-pat-tint);
+    border: 1px solid var(--gf-pat-line);
+    border-radius: 0.25rem;
+  }
+
+  .gf-pat-key {
+    font-family: monospace;
+    font-weight: 600;
+    white-space: nowrap;
+  }
+
+  .gf-pat-legs {
+    border-collapse: collapse;
+
+    td,
+    th {
+      border-bottom: 1px solid var(--gf-pat-line);
+      padding: 0.25rem 0.5rem 0.25rem 0;
+      vertical-align: top;
+    }
+
+    th {
+      font-weight: 500;
+    }
+  }
+
+  .gf-pat-link {
+    background: none;
+    border: 0;
+    color: rgba(var(--palette-primary-500), 1);
+    padding: 0;
+    text-decoration: underline;
+  }
+
+  .gf-pat-meta {
+    font-size: 0.875rem;
+    opacity: 0.7;
+  }
+
+  .gf-pat-panel-description,
+  .gf-pat-panel-title {
+    min-width: 0;
+  }
+
+  .gf-pat-status {
+    border: 1px solid currentColor;
+    font-weight: 500;
+
+    &.gf-pat-status-negative {
+      color: var(--bs-danger);
+    }
+
+    &.gf-pat-status-neutral {
+      opacity: 0.7;
+    }
+
+    &.gf-pat-status-pending {
+      color: var(--bs-warning);
+    }
+
+    &.gf-pat-status-positive {
+      color: var(--bs-success);
+    }
+  }
+
+  // Markdown of the reasoning and of the notes, e.g. the tables of a scorecard
+  .gf-pat-markdown {
+    overflow-x: auto;
+
+    ::ng-deep {
+      h1,
+      h2,
+      h3 {
+        font-size: 1.1rem;
+        margin-top: 1rem;
+      }
+
+      table {
+        border-collapse: collapse;
+        margin-bottom: 1rem;
+
+        td,
+        th {
+          border: 1px solid var(--gf-pat-line);
+          padding: 0.25rem 0.5rem;
+        }
+      }
+    }
+  }
+}
+
+:host-context(.theme-dark) {
+  --gf-pat-line: rgba(
+    var(--palette-foreground-divider-dark),
+    var(--palette-foreground-divider-dark-alpha)
+  );
+  --gf-pat-tint: rgba(var(--palette-foreground-text-dark), 0.05);
+}

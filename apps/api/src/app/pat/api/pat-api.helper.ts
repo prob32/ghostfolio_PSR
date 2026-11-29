@@ -70,6 +70,16 @@ const CREDENTIAL_ROUTES = [
 ];
 
 /**
+ * Routes of the trade tickets which only Pat may call, in the app: the
+ * approval or rejection of a ticket and the mark that its orders are placed.
+ * Claude proposes the tickets, hence the tools must not decide them.
+ */
+export const PAT_DECISION_ROUTES = [
+  'POST /pat/tickets/:key/decision',
+  'POST /pat/tickets/:key/placed'
+];
+
+/**
  * Routes which enqueue the historical market data of many symbols at once. A
  * gather of all symbols ran Ghostfolio out of memory on the server, which has
  * to keep Home Assistant up, hence these go through gather-symbol-history.
@@ -266,6 +276,14 @@ export function getRoutePolicy(route: ApiRoute): RoutePolicy {
 
   if (isCredentialRoute) {
     return { kind: 'refused', message: CREDENTIAL_MESSAGE };
+  }
+
+  if (PAT_DECISION_ROUTES.includes(key)) {
+    return {
+      kind: 'refused',
+      message:
+        'This route approves, rejects or marks as placed a trade ticket. Only Pat decides a ticket, in the Research tab of the app, hence the tool refuses it.'
+    };
   }
 
   if (route.authentication === 'api-key') {
