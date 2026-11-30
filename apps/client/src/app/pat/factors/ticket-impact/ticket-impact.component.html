@@ -1,0 +1,78 @@
+@if (error()) {
+  <p class="mb-0 small text-danger">
+    The before and after could not be worked out: {{ error() }}
+  </p>
+} @else if (impact() === undefined) {
+  <ngx-skeleton-loader
+    animation="pulse"
+    [theme]="{ height: '6rem', width: '100%' }"
+  />
+} @else {
+  @let data = impact()!;
+
+  @if (data.ticketRevision !== ticketRevision()) {
+    <p class="gf-pat-stale small">
+      Worked out on revision {{ data.ticketRevision }}, not the revision
+      {{ ticketRevision() }} shown here. Close and open the ticket again.
+    </p>
+  }
+
+  @if (barRows().length > 0) {
+    <p class="small text-body-secondary">
+      The total’s tilts now and after these orders, on today’s holdings and
+      prices. 0 is the market.
+    </p>
+    <gf-pat-bar-chart
+      ariaLabel="The total’s tilts now and after the orders"
+      class="mb-3"
+      [legend]="legend"
+      [rows]="barRows()"
+    />
+  }
+
+  <p class="small text-body-secondary">
+    Better or worse says whether a guardrail moves the way your framework wants:
+    down for a limit, up for a goal.
+  </p>
+  <div class="overflow-x-auto">
+    <table class="gf-pat-impact-table w-100">
+      <thead>
+        <tr>
+          <th class="px-1" scope="col">Measure</th>
+          <th class="px-1 text-end" scope="col">Now</th>
+          <th class="px-1 text-end" scope="col">After</th>
+          <th class="px-1 text-end" scope="col">Change</th>
+        </tr>
+      </thead>
+      <tbody>
+        @for (row of rows(); track row.id) {
+          <tr>
+            <th class="fw-normal px-1" scope="row">{{ row.label }}</th>
+            <td class="px-1 text-end text-nowrap">{{ row.before }}</td>
+            <td class="px-1 text-end text-nowrap">{{ row.after }}</td>
+            <td
+              class="px-1 text-end text-nowrap"
+              [class.gf-pat-bad]="row.direction === -1"
+              [class.gf-pat-good]="row.direction === 1"
+            >
+              {{ row.change }}
+              @if (row.direction === 1) {
+                <span class="d-block gf-pat-direction">✓ better</span>
+              } @else if (row.direction === -1) {
+                <span class="d-block gf-pat-direction">✗ worse</span>
+              }
+            </td>
+          </tr>
+        }
+      </tbody>
+    </table>
+  </div>
+
+  @if (notices().length > 0) {
+    <ul class="mb-0 mt-2 ps-3 small text-body-secondary">
+      @for (notice of notices(); track notice) {
+        <li>{{ notice }}</li>
+      }
+    </ul>
+  }
+}

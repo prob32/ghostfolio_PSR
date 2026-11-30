@@ -34,6 +34,12 @@ runs on a private server that only the tailnet can reach.
   rejects, step-by-step instructions to place an approved ticket at Schwab,
   and a library of the research the tickets cite (decision memos, reports,
   the strategy framework). Nothing in it places an order. See below.
+- **Factors tab** (`apps/api/src/app/pat/factors`,
+  `apps/client/src/app/pat/factors`): a tab of the portfolio page, for admins
+  only, with charts of how Iron Gate, Pat's own money and the total lean on
+  the Fama-French factors, which holdings drive the leans, where the risk
+  sits and how the guardrails of the strategy framework stand. Each trade
+  ticket shows the same numbers before and after its orders. See below.
 - **Image build** (`.github/workflows/pat-docker-image.yml`): every push to
   `pat` publishes `ghcr.io/prob32/ghostfolio_psr:pat`. The server only pulls
   the image and never builds it.
@@ -54,7 +60,7 @@ runs on a private server that only the tailnet can reach.
   `apps/client/src/app/pat`, `libs/common/src/lib/pat`) and its own tables
   (`Pat*` in `prisma/schema.prisma`). The only edits to upstream files are the
   import of `PatModule` in `app.module.ts`, the appended models in the schema,
-  the Research tab and route spread into `portfolio-page.component.ts`
+  the fork's tabs and routes spread into `portfolio-page.component.ts`
   and `portfolio-page.routes.ts`, and `providePatAppUpdate()` in the client's
   `main.ts`, each marked `Fork (prob32/ghostfolio_PSR)`, so that merges stay
   small. A new feature of the fork goes into `PatModule`.
@@ -311,6 +317,133 @@ Example of a ticket, sent with `call-ghostfolio-api` (a dry run first):
 | Variable                 | Default      | Meaning                                                                    |
 | ------------------------ | ------------ | -------------------------------------------------------------------------- |
 | `PAT_TICKET_ACCOUNT_IDS` | (unset: off) | Comma-separated ids of the Ghostfolio accounts which a ticket may trade in |
+
+## Factors tab
+
+**Portfolio > Factors** shows, for admins only:
+
+- Four numbers: the market beta of the total (and of each part), its
+  volatility a year, the share of the invested money which is Pat's own, and
+  the share of cash.
+- **How the portfolio leans**: the value, size, profitability and investment
+  loadings of Iron Gate, of Pat's own money and of the total, where 0 is the
+  market. The toggle shows what each part adds to the total instead; those
+  bars add up to the total. A line says how far the lean of the own money
+  has to change to move the total's lean by 0.10.
+- **What drives the total's lean**: the eight holdings which add most to the
+  total's loading on a factor. A bar is faint when the fund's loading is not
+  clearly different from 0 (|t| under 2).
+- **Money and risk**: each part's and holding's share of the money next to
+  its share of the variance, with the correlation of the own money with Iron
+  Gate and the diversification ratio.
+- **Guardrails**: each limit or goal of the framework with its value now,
+  its target and its value when it was set. The metrics:
+  `LARGEST_POSITION` is the largest single stock (funds hold many names and
+  are left out); `GROUP_SHARE` is a group of symbols held directly, as in
+  the framework's mega-7 baseline (not through funds); `NON_US_SHARE` goes
+  by the countries of each holding; `SECTOR_VS_BENCHMARK` divides a sector's
+  share by its S&P 500 weight; when no sector is named, a limit reads the
+  sector with the largest ratio and a goal the one with the smallest, and
+  the row names that sector. A sector which the benchmark does not weigh
+  is never compared, and a notice names it. `EXPENSE_RATIO` weighs the
+  funds' fees by value.
+
+The ticket dialog of the Research tab shows the same leans and guardrails
+before and after the orders of a proposed or approved ticket
+(`GET /api/v1/pat/factors/tickets/:key`). It applies each leg to the holdings
+of its account in Ghostfolio. A buy is paid from the cash of its own
+account, never from another account's, and a sale adds to it; where the buys
+of an account cost more than its cash, the after view assumes new money and
+says so. Money in a cash-like fund such as SWVXX pays for a buy only when a
+leg of the ticket sells it, as at the broker. These notices, and those of
+the after view (e.g. a bought fund without a factor score), show below the
+table. Each guardrail row names what it measured on each side, e.g. the
+sector which a limit reads, as the orders can change it. For a guardrail,
+better or worse is the direction the framework wants: down for a limit, up
+for a goal.
+
+How it is worked out: Ghostfolio has too little price history for a factor
+regression, so Claude runs the regressions on the desktop once a month and
+publishes the result as a **factor model**: for each held or considered
+symbol, its loadings on the five factors of its own market (US, developed ex
+US or emerging, from the Kenneth French data library) with their t-stats,
+and optionally a covariance of the returns, the sector weights of the S&P
+500 and the guardrails. On each load, `GET /api/v1/pat/factors` joins the
+model in force (the latest `asOf`) with the live holdings, so the charts
+follow every change of the holdings without a new model. The response holds
+shares and loadings only, never an amount of money. A model counts as out of
+date 45 days after its `asOf`, and the tab says so. Each fund loads on the
+factors of its own market, so the total's lean averages loadings measured on
+US, developed ex US and emerging factors; they read alike (0 is that
+market) but are not the same factor.
+
+- Iron Gate is the set of accounts in `PAT_IRON_GATE_ACCOUNT_IDS`; every other
+  account is Pat's own money. Cash, and the symbols of `cashLikeSymbols`
+  (e.g. SWVXX), are left out of the invested money.
+- A model is published with `PUT /api/v1/pat/factors/models/:key` (a dry run
+  first) and kept in `PatFactorModel`. Republishing the same content changes
+  nothing. `GET /api/v1/pat/factors/models` lists them.
+- A model is refused when it contradicts itself, e.g. a covariance symbol
+  without a score, a triangle of the wrong length, a `GROUP_SHARE`
+  guardrail without symbols, or a sector which the benchmark does not
+  weigh; the 400 response lists each problem. A key has the form of a note's
+  key (1 to 64 letters, digits, dots, dashes or underscores).
+
+Example, sent with `call-ghostfolio-api` (a dry run first):
+
+```json
+{
+  "method": "PUT",
+  "path": "/api/v1/pat/factors/models/FR-2026-11",
+  "body": {
+    "asOf": "2026-11-29T03:40:02Z",
+    "factorStart": "2023-10-02",
+    "factorEnd": "2026-09-30",
+    "method": "OLS of excess returns on the regional Fama-French 5 factors, Newey-West t-stats",
+    "source": "reports/factor-scores, run 2026-11-29",
+    "cashLikeSymbols": ["SWVXX"],
+    "scores": [
+      {
+        "symbol": "DFAS",
+        "dataSource": "YAHOO",
+        "region": "US",
+        "frequency": "DAILY",
+        "periods": 750,
+        "r2": 0.95,
+        "expenseRatio": 0.0026,
+        "loadings": {
+          "mkt": 1.02,
+          "smb": 0.85,
+          "hml": 0.28,
+          "rmw": 0.12,
+          "cma": 0.02
+        },
+        "tStats": {
+          "mkt": 80.1,
+          "smb": 40.2,
+          "hml": 12.3,
+          "rmw": 4.1,
+          "cma": 0.6
+        }
+      }
+    ],
+    "guardrails": [
+      {
+        "id": "non-us",
+        "label": "Share outside the US",
+        "metric": "NON_US_SHARE",
+        "comparison": "AT_LEAST",
+        "target": 0.1,
+        "source": "Strategy framework v1"
+      }
+    ]
+  }
+}
+```
+
+| Variable                    | Default                          | Meaning                                                     |
+| --------------------------- | -------------------------------- | ----------------------------------------------------------- |
+| `PAT_IRON_GATE_ACCOUNT_IDS` | (unset: all money counts as own) | Comma-separated ids of the accounts which Iron Gate manages |
 
 ## Safety
 

@@ -601,3 +601,22 @@ model PatTradeTicket {
   @@unique([userId, key])
   @@index([userId, status])
 }
+
+// Fork (prob32/ghostfolio_PSR): the factor scores of the Factors tab: the
+// Fama-French loadings of each holding and of the funds which a plan
+// considers, their covariance, and the guardrails of the strategy framework,
+// published once a month. The tab joins them with the live holdings. One row
+// per key (e.g. FR-20261129T0340Z) and user; the newest asOf is in force.
+model PatFactorModel {
+  asOf      DateTime
+  createdAt DateTime @default(now())
+  id        String   @id @default(uuid())
+  key       String
+  payload   Json
+  sha256    String
+  updatedAt DateTime @updatedAt
+  userId    String
+
+  @@unique([userId, key])
+  @@index([userId, asOf])
+}

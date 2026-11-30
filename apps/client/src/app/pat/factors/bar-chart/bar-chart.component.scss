@@ -1,0 +1,84 @@
+@use '../factors';
+
+:host {
+  @include factors.series;
+  @include factors.utilities;
+  @include factors.theme-variables;
+
+  display: block;
+
+  .gf-pat-swatch {
+    border-radius: 2px;
+    display: inline-block;
+    height: 0.75rem;
+    width: 0.75rem;
+  }
+
+  .gf-pat-bar-row {
+    align-items: center;
+    border-top: 1px solid var(--gf-pat-track);
+    display: grid;
+    gap: 0.75rem;
+    grid-template-columns: minmax(6rem, 9.5rem) minmax(0, 1fr);
+    padding: 0.375rem 0;
+
+    &:first-child {
+      border-top: 0;
+    }
+  }
+
+  .gf-pat-bar-label {
+    line-height: 1.2;
+    min-width: 0;
+  }
+
+  .gf-pat-bar-sublabel {
+    font-size: 0.75rem;
+  }
+
+  .gf-pat-bar-plot {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    position: relative;
+  }
+
+  .gf-pat-zero {
+    background-color: var(--gf-pat-zero);
+    bottom: -0.25rem;
+    position: absolute;
+    top: -0.25rem;
+    width: 1px;
+  }
+
+  .gf-pat-bar-track {
+    height: 0.875rem;
+    outline-offset: 2px;
+    position: relative;
+  }
+
+  .gf-pat-bar {
+    border-radius: 4px;
+    bottom: 1px;
+    min-width: 2px;
+    position: absolute;
+    top: 1px;
+  }
+
+  .gf-pat-weak {
+    opacity: 0.4;
+  }
+
+  .gf-pat-bar-value {
+    font-size: 0.75rem;
+    line-height: 0.875rem;
+    padding: 0 0.25rem;
+    position: absolute;
+    top: 0;
+    white-space: nowrap;
+  }
+}
+
+:host-context(.theme-dark) {
+  @include factors.theme-variables-dark;
+}
