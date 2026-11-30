@@ -328,25 +328,34 @@ Example of a ticket, sent with `call-ghostfolio-api` (a dry run first):
 - **How the portfolio leans**: the value, size, profitability and investment
   loadings of Iron Gate, of Pat's own money and of the total, where 0 is the
   market. The toggle shows what each part adds to the total instead; those
-  bars add up to the total. A line says how far the own money has to lean to
-  move the total by 0.10.
+  bars add up to the total. A line says how far the lean of the own money
+  has to change to move the total's lean by 0.10.
 - **What drives the total's lean**: the eight holdings which add most to the
   total's loading on a factor. A bar is faint when the fund's loading is not
   clearly different from 0 (|t| under 2).
 - **Money and risk**: each part's and holding's share of the money next to
   its share of the variance, with the correlation of the own money with Iron
   Gate and the diversification ratio.
-- **Guardrails**: each limit or goal of the framework (largest position,
-  share of a group of symbols, share outside the US, a sector against the
-  S&P 500, the expense ratio of the funds) with its value now, its target and
-  its value when it was set.
+- **Guardrails**: each limit or goal of the framework with its value now,
+  its target and its value when it was set. The metrics:
+  `LARGEST_POSITION` is the largest single stock (funds hold many names and
+  are left out); `GROUP_SHARE` is a group of symbols held directly, as in
+  the framework's mega-7 baseline (not through funds); `NON_US_SHARE` goes
+  by the countries of each holding; `SECTOR_VS_BENCHMARK` divides a sector's
+  share by its S&P 500 weight, or takes the sector with the largest ratio
+  when no sector is named; `EXPENSE_RATIO` weighs the funds' fees by value.
 
 The ticket dialog of the Research tab shows the same leans and guardrails
 before and after the orders of a proposed or approved ticket
 (`GET /api/v1/pat/factors/tickets/:key`). It applies each leg to the holdings
-of its account in Ghostfolio and pays a buy from the cash of that account;
-whatever it assumes, e.g. new money for a buy larger than the cash, shows as
-a notice.
+of its account in Ghostfolio. A buy is paid from the cash of its own
+account, never from another account's, and a sale adds to it; where the buys
+of an account cost more than its cash, the after view assumes new money and
+says so. Money in a cash-like fund such as SWVXX pays for a buy only when a
+leg of the ticket sells it, as at the broker. These notices, and those of
+the after view (e.g. a bought fund without a factor score), show below the
+table. For a guardrail, better or worse is the direction the framework
+wants: down for a limit, up for a goal.
 
 How it is worked out: Ghostfolio has too little price history for a factor
 regression, so Claude runs the regressions on the desktop once a month and
@@ -358,7 +367,10 @@ and optionally a covariance of the returns, the sector weights of the S&P
 model in force (the latest `asOf`) with the live holdings, so the charts
 follow every change of the holdings without a new model. The response holds
 shares and loadings only, never an amount of money. A model counts as out of
-date 45 days after its `asOf`, and the tab says so.
+date 45 days after its `asOf`, and the tab says so. Each fund loads on the
+factors of its own market, so the total's lean averages loadings measured on
+US, developed ex US and emerging factors; they read alike (0 is that
+market) but are not the same factor.
 
 - Iron Gate is the set of accounts in `PAT_IRON_GATE_ACCOUNT_IDS`; every other
   account is Pat's own money. Cash, and the symbols of `cashLikeSymbols`
@@ -367,8 +379,10 @@ date 45 days after its `asOf`, and the tab says so.
   first) and kept in `PatFactorModel`. Republishing the same content changes
   nothing. `GET /api/v1/pat/factors/models` lists them.
 - A model is refused when it contradicts itself, e.g. a covariance symbol
-  without a score, a triangle of the wrong length, or a `GROUP_SHARE`
-  guardrail without symbols; the 400 response lists each problem.
+  without a score, a triangle of the wrong length, a `GROUP_SHARE`
+  guardrail without symbols, or a sector which the benchmark does not
+  weigh; the 400 response lists each problem. A key has the form of a note's
+  key (1 to 64 letters, digits, dots, dashes or underscores).
 
 Example, sent with `call-ghostfolio-api` (a dry run first):
 

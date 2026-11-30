@@ -14,14 +14,17 @@
  *
  * Every result is a share; the values of the positions never leave here.
  */
+import { getAssetProfileIdentifier } from '@ghostfolio/common/helper';
 import {
   PAT_FACTOR_BLOCKS,
+  PAT_FACTOR_HOLDING_BLOCKS,
   PAT_FACTOR_KEYS,
   PAT_FACTOR_MODEL_STALE_AFTER_DAYS
 } from '@ghostfolio/common/pat/factors';
 import type {
   PatFactorBlock,
   PatFactorBlockView,
+  PatFactorHoldingBlock,
   PatFactorHoldingView,
   PatFactorLoadings,
   PatFactorModelPayload,
@@ -37,12 +40,12 @@ import { DataSource } from '@ghostfolio/prisma/enums';
 
 import { createHash } from 'node:crypto';
 
-export type PatHoldingBlock = Exclude<PatFactorBlock, 'TOTAL'>;
+import { stableStringify } from '../api/pat-api.helper';
 
 /** A holding of one part of the portfolio, as Ghostfolio gives it */
 export interface PatFactorPosition {
   assetSubClass?: string | null;
-  block: PatHoldingBlock;
+  block: PatFactorHoldingBlock;
   /** Weights are fractions which add up to 1 */
   countries: { code: string; weight: number }[];
   dataSource: DataSource;
@@ -59,19 +62,24 @@ export interface PatFactorModelInput {
   summary: PatFactorModelSummary;
 }
 
+/** A change of value of a holding in an account, e.g. a leg of a ticket */
+export interface PatValueChange extends Pick<
+  PatFactorPosition,
+  'block' | 'dataSource' | 'symbol' | 'value'
+> {
+  accountId: string;
+  /** The profile of a symbol which the part does not hold yet */
+  profile?: Partial<
+    Pick<PatFactorPosition, 'assetSubClass' | 'countries' | 'name' | 'sectors'>
+  >;
+}
+
+/** Values below this, in the base currency, count as nothing */
+export const VALUE_EPSILON = 0.005;
+
 const FUND_ASSET_SUB_CLASSES = new Set(['ETF', 'MUTUALFUND']);
 
 const MILLISECONDS_PER_DAY = 24 * 60 * 60 * 1000;
-
-export function getScoreKey({
-  dataSource,
-  symbol
-}: {
-  dataSource: DataSource | string;
-  symbol: string;
-}) {
-  return `${dataSource}|${symbol}`;
-}
 
 export function isFactorModelStale({
   asOf,
@@ -118,7 +126,7 @@ export function buildFactorView({
   const cashLikeSymbols = new Set(payload?.cashLikeSymbols ?? []);
   const scores = new Map<string, PatFactorScore>(
     (payload?.scores ?? []).map((score) => {
-      return [getScoreKey(score), score];
+      return [getAssetProfileIdentifier(score), score];
     })
   );
 
@@ -146,21 +154,16 @@ export function buildFactorView({
 
   const investedValue = sumValues(invested);
   const scored = invested.filter((position) => {
-    return scores.has(getScoreKey(position));
+    return scores.has(getAssetProfileIdentifier(position));
   });
   const scoredValue = sumValues(scored);
 
   const risk = getRisk({ invested, payload, scores });
 
   const blocks = PAT_FACTOR_BLOCKS.map<PatFactorBlockView>((block) => {
-    const members =
-      block === 'TOTAL'
-        ? invested
-        : invested.filter((position) => {
-            return position.block === block;
-          });
+    const members = getBlockMembers(invested, block);
     const membersScored = members.filter((position) => {
-      return scores.has(getScoreKey(position));
+      return scores.has(getAssetProfileIdentifier(position));
     });
     const value = sumValues(members);
     const valueScored = sumValues(membersScored);
@@ -176,8 +179,9 @@ export function buildFactorView({
               value: valueScored
             })
           : null,
+      // A part without a scored holding adds nothing it could show
       push:
-        block === 'TOTAL' || scoredValue === 0
+        block === 'TOTAL' || valueScored === 0
           ? null
           : getWeightedLoadings({
               positions: membersScored,
@@ -191,7 +195,7 @@ export function buildFactorView({
   });
 
   const holdings = invested.map<PatFactorHoldingView>((position) => {
-    const score = scores.get(getScoreKey(position));
+    const score = scores.get(getAssetProfileIdentifier(position));
 
     return {
       block: position.block,
@@ -238,7 +242,7 @@ export function buildFactorView({
 
   if (model && investedValue > 0) {
     const unscored = invested.filter((position) => {
-      return !scores.has(getScoreKey(position));
+      return !scores.has(getAssetProfileIdentifier(position));
     });
 
     if (unscored.length > 0) {
@@ -326,24 +330,19 @@ export function getLegValueChange({
 
 /**
  * Applies changes of value, e.g. the legs of a ticket, to the positions. A
- * buy is paid from the cash of its part of the portfolio and a sale adds to
- * it. Cash which a buy would take below 0 is assumed to be new money.
+ * buy is paid from the cash of its account and a sale adds to it. Where the
+ * buys of an account cost more than its cash, the difference is assumed to
+ * be new money. A cash-like fund (e.g. SWVXX) pays for a buy only when a leg
+ * sells it, as at the broker.
  */
 export function applyValueChanges({
+  cashByAccount,
   changes,
   positions
 }: {
-  changes: (Pick<
-    PatFactorPosition,
-    'block' | 'dataSource' | 'symbol' | 'value'
-  > & {
-    profile?: Partial<
-      Pick<
-        PatFactorPosition,
-        'assetSubClass' | 'countries' | 'name' | 'sectors'
-      >
-    >;
-  })[];
+  /** Cash of each account of a change, in the base currency */
+  cashByAccount: Map<string, number>;
+  changes: PatValueChange[];
   positions: PatFactorPosition[];
 }): { notices: string[]; positions: PatFactorPosition[] } {
   const notices: string[] = [];
@@ -351,7 +350,10 @@ export function applyValueChanges({
     return { ...position };
   });
 
-  const cashChangeByBlock = new Map<PatHoldingBlock, number>();
+  const accounts = new Map<
+    string,
+    { block: PatFactorHoldingBlock; cashChange: number; symbols: Set<string> }
+  >();
 
   for (const change of changes) {
     const position = result.find(({ block, dataSource, isCash, symbol }) => {
@@ -386,9 +388,36 @@ export function applyValueChanges({
       applied = 0;
     }
 
+    const account = accounts.get(change.accountId) ?? {
+      block: change.block,
+      cashChange: 0,
+      symbols: new Set<string>()
+    };
+
+    account.cashChange -= applied;
+
+    if (applied > 0) {
+      account.symbols.add(change.symbol);
+    }
+
+    accounts.set(change.accountId, account);
+  }
+
+  const cashChangeByBlock = new Map<PatFactorHoldingBlock, number>();
+
+  for (const [accountId, { block, cashChange, symbols }] of accounts) {
+    const cash = Math.max(cashByAccount.get(accountId) ?? 0, 0);
+
+    if (cash + cashChange < -VALUE_EPSILON) {
+      notices.push(
+        `The buys of ${[...symbols].join(', ')} cost more than the cash of their account; the after view assumes new money for the difference.`
+      );
+    }
+
+    // The cash of an account goes down to 0, not below
     cashChangeByBlock.set(
-      change.block,
-      (cashChangeByBlock.get(change.block) ?? 0) - applied
+      block,
+      (cashChangeByBlock.get(block) ?? 0) + Math.max(cashChange, -cash)
     );
   }
 
@@ -397,15 +426,7 @@ export function applyValueChanges({
       return position.block === block && position.isCash;
     });
     const cash = sumValues(cashPositions);
-    const newCash = cash + cashChange;
-
-    if (newCash < 0) {
-      notices.push(
-        'The buys cost more than the cash on hand; the after view assumes new money for the difference.'
-      );
-    }
-
-    const target = Math.max(newCash, 0);
+    const target = Math.max(cash + cashChange, 0);
 
     if (cashPositions.length === 0) {
       if (target > 0) {
@@ -420,15 +441,13 @@ export function applyValueChanges({
           value: target
         });
       }
-    } else {
+    } else if (cash > 0) {
       // Scales the cash of every currency alike
       for (const position of cashPositions) {
-        position.value = cash > 0 ? (position.value / cash) * target : 0;
+        position.value = (position.value / cash) * target;
       }
-
-      if (cash === 0) {
-        cashPositions[0].value = target;
-      }
+    } else {
+      cashPositions[0].value = target;
     }
   }
 
@@ -457,6 +476,47 @@ function formatSymbols(positions: PatFactorPosition[]) {
     : symbols.join(', ');
 }
 
+/** The positions of a part, or every position for TOTAL */
+function getBlockMembers(
+  positions: PatFactorPosition[],
+  block: PatFactorBlock
+) {
+  return block === 'TOTAL'
+    ? positions
+    : positions.filter((position) => {
+        return position.block === block;
+      });
+}
+
+/**
+ * Share of the money in the items of a breakdown (countries or sectors)
+ * which match, over the positions which have a breakdown
+ */
+function getBreakdownShare<T extends { weight: number }>({
+  breakdown,
+  isMatch,
+  positions
+}: {
+  breakdown: (position: PatFactorPosition) => T[];
+  isMatch: (item: T) => boolean;
+  positions: PatFactorPosition[];
+}) {
+  let covered = 0;
+  let matched = 0;
+
+  for (const position of positions) {
+    const items = breakdown(position);
+    const total = sumWeights(items);
+
+    if (total > 0) {
+      covered += position.value;
+      matched += (position.value * sumWeights(items.filter(isMatch))) / total;
+    }
+  }
+
+  return { covered, share: covered > 0 ? matched / covered : null };
+}
+
 function getGuardrailView({
   guardrail,
   invested,
@@ -469,12 +529,7 @@ function getGuardrailView({
   scores: Map<string, PatFactorScore>;
 }): PatGuardrailView {
   const scope = guardrail.scope ?? 'TOTAL';
-  const members =
-    scope === 'TOTAL'
-      ? invested
-      : invested.filter(({ block }) => {
-          return block === scope;
-        });
+  const members = getBlockMembers(invested, scope);
   const value = sumValues(members);
 
   const view: PatGuardrailView = {
@@ -493,20 +548,26 @@ function getGuardrailView({
     case 'LARGEST_POSITION': {
       const valueBySymbol = new Map<string, number>();
 
-      for (const { symbol, value: positionValue } of members) {
-        valueBySymbol.set(
-          symbol,
-          (valueBySymbol.get(symbol) ?? 0) + positionValue
-        );
+      for (const position of members) {
+        if (!isFund(position, scores)) {
+          valueBySymbol.set(
+            position.symbol,
+            (valueBySymbol.get(position.symbol) ?? 0) + position.value
+          );
+        }
       }
 
-      const [largestSymbol, largestValue] = [...valueBySymbol].sort((a, b) => {
+      const [largest] = [...valueBySymbol].sort((a, b) => {
         return b[1] - a[1] || a[0].localeCompare(b[0]);
-      })[0];
+      });
 
       view.coverage = 1;
-      view.largestSymbol = largestSymbol;
-      view.value = largestValue / value;
+      view.value = largest ? largest[1] / value : 0;
+
+      if (largest) {
+        view.largestSymbol = largest[0];
+      }
+
       break;
     }
     case 'GROUP_SHARE': {
@@ -522,87 +583,76 @@ function getGuardrailView({
       break;
     }
     case 'NON_US_SHARE': {
-      let covered = 0;
-      let nonUs = 0;
-
-      for (const position of members) {
-        const total = position.countries.reduce((sum, { weight }) => {
-          return sum + weight;
-        }, 0);
-
-        if (total > 0) {
-          covered += position.value;
-          nonUs +=
-            (position.value *
-              position.countries
-                .filter(({ code }) => {
-                  return code?.toUpperCase() !== 'US';
-                })
-                .reduce((sum, { weight }) => {
-                  return sum + weight;
-                }, 0)) /
-            total;
-        }
-      }
+      const { covered, share } = getBreakdownShare({
+        breakdown: ({ countries }) => {
+          return countries;
+        },
+        isMatch: ({ code }) => {
+          return code?.toUpperCase() !== 'US';
+        },
+        positions: members
+      });
 
       view.coverage = covered / value;
-      view.value = covered > 0 ? nonUs / covered : null;
+      view.value = share;
       break;
     }
     case 'SECTOR_VS_BENCHMARK': {
-      const sector = guardrail.sector?.toLowerCase();
-      const benchmarkShare = payload.benchmark?.sectors.find(({ name }) => {
-        return name.toLowerCase() === sector;
-      })?.weight;
-      let covered = 0;
-      let inSector = 0;
+      const wanted = guardrail.sector?.toLowerCase();
+      const readings = (payload.benchmark?.sectors ?? [])
+        .filter(({ name, weight }) => {
+          return weight > 0 && (!wanted || name.toLowerCase() === wanted);
+        })
+        .map(({ name, weight }) => {
+          const { covered, share } = getBreakdownShare({
+            breakdown: ({ sectors }) => {
+              return sectors;
+            },
+            isMatch: (sector) => {
+              return sector.name?.toLowerCase() === name.toLowerCase();
+            },
+            positions: members
+          });
 
-      for (const position of members) {
-        const total = position.sectors.reduce((sum, { weight }) => {
-          return sum + weight;
-        }, 0);
+          return {
+            covered,
+            name,
+            share,
+            benchmarkShare: weight,
+            ratio: share === null ? null : share / weight
+          };
+        })
+        .sort((a, b) => {
+          return (
+            (b.ratio ?? -1) - (a.ratio ?? -1) || a.name.localeCompare(b.name)
+          );
+        });
+      const [reading] = readings;
 
-        if (total > 0) {
-          covered += position.value;
-          inSector +=
-            (position.value *
-              position.sectors
-                .filter(({ name }) => {
-                  return name?.toLowerCase() === sector;
-                })
-                .reduce((sum, { weight }) => {
-                  return sum + weight;
-                }, 0)) /
-            total;
-        }
+      if (!reading) {
+        break;
       }
 
-      view.coverage = covered / value;
+      view.benchmarkShare = reading.benchmarkShare;
+      view.coverage = reading.covered / value;
+      view.sector = reading.name;
+      view.value = reading.ratio;
 
-      if (covered > 0) {
-        view.sectorShare = inSector / covered;
+      if (reading.share !== null) {
+        view.sectorShare = reading.share;
       }
 
-      if (benchmarkShare !== undefined) {
-        view.benchmarkShare = benchmarkShare;
-      }
-
-      view.value =
-        covered > 0 && benchmarkShare > 0
-          ? inSector / covered / benchmarkShare
-          : null;
       break;
     }
     case 'EXPENSE_RATIO': {
-      const funds = members.filter(({ assetSubClass, dataSource, symbol }) => {
-        return (
-          FUND_ASSET_SUB_CLASSES.has(assetSubClass ?? '') ||
-          scores.get(getScoreKey({ dataSource, symbol }))?.expenseRatio !==
-            undefined
-        );
+      const funds = members.filter((position) => {
+        return isFund(position, scores);
       });
       const withRatio = funds.filter((position) => {
-        return scores.get(getScoreKey(position))?.expenseRatio !== undefined;
+        return (
+          scores.get(getAssetProfileIdentifier(position))?.expenseRatio !==
+          undefined
+        );
       });
       const fundsValue = sumValues(funds);
       const withRatioValue = sumValues(withRatio);
@@ -613,7 +663,8 @@ function getGuardrailView({
           ? withRatio.reduce((sum, position) => {
               return (
                 sum +
-                position.value * scores.get(getScoreKey(position)).expenseRatio
+                position.value *
+                  scores.get(getAssetProfileIdentifier(position)).expenseRatio
               );
             }, 0) / withRatioValue
           : null;
@@ -682,7 +733,8 @@ function getRisk({
 
   const covered = invested.filter((position) => {
     return (
-      scores.has(getScoreKey(position)) && indexBySymbol.has(position.symbol)
+      scores.has(getAssetProfileIdentifier(position)) &&
+      indexBySymbol.has(position.symbol)
     );
   });
   const coveredValue = sumValues(covered);
@@ -753,9 +805,9 @@ function getRisk({
   const blocks: Partial<
     Record<PatFactorBlock, { riskShare: number; volatility: number | null }>
   > = { TOTAL: { riskShare: 1, volatility: Math.sqrt(variance) } };
-  const blockWeights: Partial<Record<PatHoldingBlock, number[]>> = {};
+  const blockWeights: Partial<Record<PatFactorHoldingBlock, number[]>> = {};
 
-  for (const block of ['IRON_GATE', 'OWN'] as const) {
+  for (const block of PAT_FACTOR_HOLDING_BLOCKS) {
     const members = covered.filter((position) => {
       return position.block === block;
     });
@@ -823,7 +875,7 @@ function getWeightedLoadings({
   ) as PatFactorLoadings;
 
   for (const position of positions) {
-    const score = scores.get(getScoreKey(position));
+    const score = scores.get(getAssetProfileIdentifier(position));
 
     for (const key of PAT_FACTOR_KEYS) {
       loadings[key] += (position.value / value) * score.loadings[key];
@@ -859,9 +911,26 @@ function pickLoadings(loadings: PatFactorLoadings): PatFactorLoadings {
   ) as PatFactorLoadings;
 }
 
+/** A fund by its profile, or by the expense ratio of its score */
+function isFund(
+  position: PatFactorPosition,
+  scores: Map<string, PatFactorScore>
+) {
+  return (
+    FUND_ASSET_SUB_CLASSES.has(position.assetSubClass ?? '') ||
+    scores.get(getAssetProfileIdentifier(position))?.expenseRatio !== undefined
+  );
+}
+
 function sumValues(positions: Pick<PatFactorPosition, 'value'>[]) {
   return positions.reduce((sum, { value }) => {
     return sum + value;
+  }, 0);
+}
+
+function sumWeights(items: { weight: number }[]) {
+  return items.reduce((sum, { weight }) => {
+    return sum + weight;
   }, 0);
 }
 
@@ -929,12 +998,19 @@ export function getFactorModelProblems(payload: PatFactorModelPayload) {
     }
 
     if (guardrail.metric === 'SECTOR_VS_BENCHMARK') {
-      if (!guardrail.sector) {
-        problems.push(`guardrail ${guardrail.id} needs a sector`);
-      }
+      const sector = guardrail.sector?.toLowerCase();
 
       if (!payload.benchmark) {
         problems.push(`guardrail ${guardrail.id} needs a benchmark`);
+      } else if (
+        sector &&
+        !payload.benchmark.sectors.some(({ name, weight }) => {
+          return name.toLowerCase() === sector && weight > 0;
+        })
+      ) {
+        problems.push(
+          `guardrail ${guardrail.id} names ${guardrail.sector}, which the benchmark does not weigh`
+        );
       }
     }
   }
@@ -945,31 +1021,4 @@ export function getFactorModelProblems(payload: PatFactorModelPayload) {
 /** Gives the sha256 of a model, the same for the same content */
 export function getFactorModelSha256(payload: PatFactorModelPayload) {
   return createHash('sha256').update(stableStringify(payload)).digest('hex');
-}
-
-/** JSON with the keys of each object sorted; arrays keep their order */
-export function stableStringify(value: unknown): string {
-  if (Array.isArray(value)) {
-    return `[${value
-      .map((item) => {
-        return stableStringify(item);
-      })
-      .join(',')}]`;
-  }
-
-  if (value && typeof value === 'object') {
-    return `{${Object.keys(value)
-      .filter((key) => {
-        return (value as Record<string, unknown>)[key] !== undefined;
-      })
-      .sort()
-      .map((key) => {
-        return `${JSON.stringify(key)}:${stableStringify(
-          (value as Record<string, unknown>)[key]
-        )}`;
-      })
-      .join(',')}}`;
-  }
-
-  return JSON.stringify(value);
 }

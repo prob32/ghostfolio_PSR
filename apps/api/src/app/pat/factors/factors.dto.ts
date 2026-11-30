@@ -1,7 +1,8 @@
 /**
  * Fork (prob32/ghostfolio_PSR): body of PUT /api/v1/pat/factors/models/:key,
  * which publishes the factor scores of a month. The checks which span
- * fields (unique symbols, the size of the covariance) are in the service.
+ * fields (unique symbols, the size of the covariance) are in
+ * getFactorModelProblems, which the controller runs.
  */
 import { SYMBOL_MAXIMUM_LENGTH } from '@ghostfolio/common/config';
 import {

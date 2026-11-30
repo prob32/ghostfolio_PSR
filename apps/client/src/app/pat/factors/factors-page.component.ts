@@ -32,15 +32,16 @@ import { PAT_RESEARCH_PATH } from '../pat-portfolio';
 import { getPatErrorMessage } from '../research/pat-research.service';
 import { GfPatBarChartComponent } from './bar-chart/bar-chart.component';
 import {
-  BLOCK_SERIES,
   DRIVER_FACTOR_OPTIONS,
   FACTOR_LABELS,
   getBlockLegend,
   getDriverRows,
   getGuardrailRows,
+  getHoldingBlocks,
   getLeanRows,
   getLeverText,
   getPushRows,
+  getRiskLegend,
   getRiskRows,
   getRiskSummary,
   getTiles,
@@ -87,9 +88,9 @@ export class GfPatFactorsPageComponent implements OnInit {
   });
 
   protected readonly driverLegend = computed<PatLegendItem[]>(() => {
-    return this.view()?.ironGateConfigured
-      ? getBlockLegend(['IRON_GATE', 'OWN'])
-      : getBlockLegend(['OWN']);
+    const view = this.view();
+
+    return view ? getBlockLegend(getHoldingBlocks(view)) : [];
   });
 
   protected readonly driverRows = computed(() => {
@@ -141,18 +142,9 @@ export class GfPatFactorsPageComponent implements OnInit {
   });
 
   protected readonly riskLegend = computed<PatLegendItem[]>(() => {
-    return [
-      { label: 'Share of money', series: 0 },
-      ...(this.view()?.ironGateConfigured
-        ? [
-            {
-              label: 'Share of risk, Iron Gate',
-              series: BLOCK_SERIES.IRON_GATE
-            }
-          ]
-        : []),
-      { label: 'Share of risk, your money', series: BLOCK_SERIES.OWN }
-    ];
+    const view = this.view();
+
+    return view ? getRiskLegend(view) : [];
   });
 
   protected readonly riskRows = computed(() => {

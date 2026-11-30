@@ -1,5 +1,5 @@
 <div
-  class="d-flex flex-wrap gf-pat-gap gf-pat-key mb-2 small text-body-secondary"
+  class="d-flex flex-wrap gf-pat-gap-wide gf-pat-key mb-2 small text-body-secondary"
 >
   <span class="align-items-center d-inline-flex"
     ><span aria-hidden="true" class="gf-pat-key-bar me-1"></span>Now</span
@@ -15,10 +15,10 @@
 
 @for (row of rows(); track row.id) {
   <div class="gf-pat-guardrail">
-    <div class="align-items-center d-flex flex-wrap gf-pat-gap">
+    <div class="align-items-center d-flex flex-wrap gf-pat-gap-wide">
       <span class="flex-grow-1 fw-bold">{{ row.label }}</span>
       <span
-        class="gf-pat-status small"
+        class="gf-pat-pill small"
         [class.gf-pat-status-bad]="row.status === 'MISSED'"
         [class.gf-pat-status-good]="row.status === 'MET'"
         ><span aria-hidden="true">{{

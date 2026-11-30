@@ -5,15 +5,16 @@
  */
 import { HasPermission } from '@ghostfolio/api/decorators/has-permission.decorator';
 import { HasPermissionGuard } from '@ghostfolio/api/guards/has-permission.guard';
-import {
-  PAT_FACTOR_MODEL_KEY_PATTERN,
-  PatFactorModelPayload
+import { DEFAULT_CURRENCY } from '@ghostfolio/common/config';
+import type {
+  PatFactorModelPayload,
+  PatFactorModelsResponse
 } from '@ghostfolio/common/pat/factors';
-import { PAT_RESEARCH_KEY_PATTERN } from '@ghostfolio/common/pat/research';
 import { permissions } from '@ghostfolio/common/permissions';
 import type { RequestWithUser } from '@ghostfolio/common/types';
 
 import {
+  BadRequestException,
   Body,
   Controller,
   Get,
@@ -27,6 +28,7 @@ import { REQUEST } from '@nestjs/core';
 import { AuthGuard } from '@nestjs/passport';
 import { getReasonPhrase, StatusCodes } from 'http-status-codes';
 
+import { isValidResearchKey } from '../research/research.helper';
 import { UpsertPatFactorModelDto } from './factors.dto';
 import { getFactorModelProblems } from './factors.helper';
 import { PatFactorsService } from './factors.service';
@@ -49,7 +51,7 @@ export class PatFactorsController {
   @Get('models')
   @HasPermission(permissions.accessAdminControl)
   @UseGuards(AuthGuard('jwt'), HasPermissionGuard)
-  public async getModels() {
+  public async getModels(): Promise<PatFactorModelsResponse> {
     return {
       models: await this.patFactorsService.getModels({
         userId: this.request.user.id
@@ -61,7 +63,7 @@ export class PatFactorsController {
   @HasPermission(permissions.accessAdminControl)
   @UseGuards(AuthGuard('jwt'), HasPermissionGuard)
   public async getModel(@Param('key') key: string) {
-    this.assertKey(key, PAT_FACTOR_MODEL_KEY_PATTERN);
+    this.assertKey(key);
 
     const model = await this.patFactorsService.getModel({
       key,
@@ -86,7 +88,7 @@ export class PatFactorsController {
     @Body() data: UpsertPatFactorModelDto,
     @Param('key') key: string
   ) {
-    this.assertKey(key, PAT_FACTOR_MODEL_KEY_PATTERN);
+    this.assertKey(key);
 
     const problems = getFactorModelProblems(data as PatFactorModelPayload);
 
@@ -109,10 +111,12 @@ export class PatFactorsController {
   @HasPermission(permissions.accessAdminControl)
   @UseGuards(AuthGuard('jwt'), HasPermissionGuard)
   public async getTicketImpact(@Param('key') key: string) {
-    this.assertKey(key, PAT_RESEARCH_KEY_PATTERN);
+    this.assertKey(key);
 
     const impact = await this.patFactorsService.getTicketImpact({
       key,
+      baseCurrency:
+        this.request.user.settings?.settings?.baseCurrency ?? DEFAULT_CURRENCY,
       userId: this.request.user.id
     });
 
@@ -126,11 +130,11 @@ export class PatFactorsController {
     return impact;
   }
 
-  private assertKey(key: string, pattern: RegExp) {
-    if (!pattern.test(key)) {
-      throw new HttpException(
-        getReasonPhrase(StatusCodes.BAD_REQUEST),
-        StatusCodes.BAD_REQUEST
+  /** A model and a ticket take a key of the same form as a note */
+  private assertKey(key: string) {
+    if (!isValidResearchKey(key)) {
+      throw new BadRequestException(
+        'The key has 1 to 64 letters, digits, dots, dashes or underscores and starts with a letter or a digit'
       );
     }
   }

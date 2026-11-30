@@ -9,10 +9,10 @@ import { DataProviderService } from '@ghostfolio/api/services/data-provider/data
 import { ExchangeRateDataService } from '@ghostfolio/api/services/exchange-rate-data/exchange-rate-data.service';
 import { PrismaService } from '@ghostfolio/api/services/prisma/prisma.service';
 import { SymbolProfileService } from '@ghostfolio/api/services/symbol-profile/symbol-profile.service';
-import { DEFAULT_CURRENCY } from '@ghostfolio/common/config';
 import { getAssetProfileIdentifier } from '@ghostfolio/common/helper';
 import type { Filter } from '@ghostfolio/common/interfaces';
 import type {
+  PatFactorHoldingBlock,
   PatFactorModel,
   PatFactorModelPayload,
   PatFactorModelSummary,
@@ -21,10 +21,8 @@ import type {
   PatTicketImpact
 } from '@ghostfolio/common/pat/factors';
 import type { PatTicketLeg } from '@ghostfolio/common/pat/research';
-import type { RequestWithUser } from '@ghostfolio/common/types';
 
 import { Inject, Injectable } from '@nestjs/common';
-import { REQUEST } from '@nestjs/core';
 import { Prisma, PatFactorModel as PatFactorModelRow } from '@prisma/client';
 
 import { toConflictIfRaced } from '../research/research.helper';
@@ -37,11 +35,9 @@ import {
   isFactorModelStale,
   PatFactorModelInput,
   PatFactorPosition,
-  PatHoldingBlock
+  PatValueChange,
+  VALUE_EPSILON
 } from './factors.helper';
-
-/** Values below this, in the base currency, count as nothing held */
-const VALUE_EPSILON = 0.005;
 
 @Injectable()
 export class PatFactorsService {
@@ -51,7 +47,6 @@ export class PatFactorsService {
     private readonly exchangeRateDataService: ExchangeRateDataService,
     private readonly portfolioService: PortfolioService,
     private readonly prismaService: PrismaService,
-    @Inject(REQUEST) private readonly request: RequestWithUser,
     private readonly symbolProfileService: SymbolProfileService
   ) {}
 
@@ -94,9 +89,11 @@ export class PatFactorsService {
   }
 
   public async getTicketImpact({
+    baseCurrency,
     key,
     userId
   }: {
+    baseCurrency: string;
     key: string;
     userId: string;
   }): Promise<PatTicketImpact | undefined> {
@@ -113,9 +110,13 @@ export class PatFactorsService {
     const positions = await this.getPositions({ userId });
     const legs = (ticket.legs ?? []) as unknown as PatTicketLeg[];
 
-    const { changes, notices } = await this.getLegChanges({ legs, userId });
+    const { cashByAccount, changes, notices } = await this.getLegChanges({
+      baseCurrency,
+      legs,
+      userId
+    });
     const { notices: applyNotices, positions: positionsAfter } =
-      applyValueChanges({ changes, positions });
+      applyValueChanges({ cashByAccount, changes, positions });
 
     const ironGateConfigured = this.config.ironGateAccountIds.length > 0;
 
@@ -190,17 +191,20 @@ export class PatFactorsService {
   /**
    * Turns each leg into a change of value in the base currency, from the
    * holdings of its account, a quote for a symbol which is not held there,
-   * and the asset profile of a symbol which the portfolio does not hold yet
+   * and the asset profile of a symbol which the portfolio does not hold yet.
+   * Also gives the cash of each account, which pays for its buys.
    */
   private async getLegChanges({
+    baseCurrency,
     legs,
     userId
   }: {
+    baseCurrency: string;
     legs: PatTicketLeg[];
     userId: string;
   }) {
-    const baseCurrency = this.getBaseCurrency();
-    const changes: Parameters<typeof applyValueChanges>[0]['changes'] = [];
+    const cashByAccount = new Map<string, number>();
+    const changes: PatValueChange[] = [];
     const notices: string[] = [];
 
     const accountIds = [
@@ -226,6 +230,17 @@ export class PatFactorsService {
         userId,
         filters: [{ id: accountId, type: 'ACCOUNT' }]
       });
+
+      cashByAccount.set(
+        accountId,
+        holdings
+          .filter(({ assetProfile }) => {
+            return assetProfile.assetSubClass === 'CASH';
+          })
+          .reduce((sum, { valueInBaseCurrency }) => {
+            return sum + valueInBaseCurrency;
+          }, 0)
+      );
 
       holdingsByAccount.set(
         accountId,
@@ -302,6 +317,7 @@ export class PatFactorsService {
 
       changes.push({
         value,
+        accountId: leg.accountId,
         block: this.getBlock(leg.accountId),
         dataSource: leg.dataSource,
         profile: profile
@@ -322,16 +338,10 @@ export class PatFactorsService {
       }
     }
 
-    return { changes, notices };
+    return { cashByAccount, changes, notices };
   }
 
-  private getBaseCurrency() {
-    return (
-      this.request.user?.settings?.settings?.baseCurrency ?? DEFAULT_CURRENCY
-    );
-  }
-
-  private getBlock(accountId: string): PatHoldingBlock {
+  private getBlock(accountId: string): PatFactorHoldingBlock {
     return this.config.ironGateAccountIds.includes(accountId)
       ? 'IRON_GATE'
       : 'OWN';
@@ -391,7 +401,7 @@ export class PatFactorsService {
 
     const toPosition = (
       { assetProfile }: (typeof holdings)[number],
-      block: PatHoldingBlock,
+      block: PatFactorHoldingBlock,
       value: number
     ): PatFactorPosition => {
       return {

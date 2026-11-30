@@ -14,10 +14,12 @@ import {
   getDriverRows,
   getGuardrailRows,
   getImpactBarRows,
+  getImpactNotices,
   getImpactRows,
   getLeanRows,
   getLeverText,
   getPushRows,
+  getRiskLegend,
   getRiskRows,
   getShareDomain,
   getTiles
@@ -220,7 +222,7 @@ describe('getPushRows', () => {
 describe('getLeverText', () => {
   it('says how far your money has to lean to move the total', () => {
     expect(getLeverText(VIEW)).toBe(
-      "Your money is 20.0% of invested money, so moving the total's lean by 0.10 takes a lean of 0.50 on your money alone."
+      "Your money is 20.0% of the scored money, so moving the total's lean by 0.10 takes a change of 0.50 in the lean of your money."
     );
     expect(getLeverText({ ...VIEW, ironGateConfigured: false })).toBeNull();
   });
@@ -263,6 +265,25 @@ describe('getRiskRows', () => {
       })
     ).toEqual([0.8, 0.85]);
     expect(getRiskRows({ view: { ...VIEW, risk: null } })).toEqual([]);
+  });
+
+  it('leaves out a part which holds nothing', () => {
+    const view: PatFactorView = {
+      ...VIEW,
+      blocks: VIEW.blocks.map((block) => {
+        return block.block === 'IRON_GATE'
+          ? { ...block, riskShare: 0, shareOfInvested: 0 }
+          : block;
+      }),
+      ironGateConfigured: false
+    };
+
+    expect(getRiskRows({ view })[0].id).toBe('OWN');
+    expect(
+      getRiskLegend(view).map(({ label }) => {
+        return label;
+      })
+    ).toEqual(['Share of money', 'Share of risk: Your money']);
   });
 });
 
@@ -373,9 +394,32 @@ describe('getImpactRows', () => {
         return id === 'OWN-hml';
       })?.change
     ).toBe('none');
+    // The beta reads as a number, not as a lean
+    expect(
+      rows.find(({ id }) => {
+        return id === 'TOTAL-mkt';
+      })
+    ).toMatchObject({
+      after: '1.00',
+      before: '1.03',
+      change: '-0.03',
+      label: 'Market beta, total'
+    });
     expect(getImpactBarRows(impact)[0].bars).toMatchObject([
       { label: '-0.10', series: 0 },
       { label: '-0.05', series: 3 }
     ]);
+  });
+
+  it('adds the notices of the after view, once each', () => {
+    expect(
+      getImpactNotices({
+        after: { ...VIEW, notices: ['No factor score for NEW', 'shared'] },
+        before: { ...VIEW, notices: ['shared'] },
+        notices: ['Buy NEW: no price', 'shared'],
+        ticketKey: 'T-2026-001',
+        ticketRevision: 1
+      })
+    ).toEqual(['Buy NEW: no price', 'shared', 'No factor score for NEW']);
   });
 });

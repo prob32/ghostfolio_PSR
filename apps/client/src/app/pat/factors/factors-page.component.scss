@@ -3,16 +3,10 @@
 
 :host {
   @include research.styles;
+  @include factors.layout;
   @include factors.theme-variables;
 
   display: block;
-
-  .gf-pat-pill {
-    border: 1px solid currentColor;
-    border-radius: 1rem;
-    padding: 0 0.5rem;
-    white-space: nowrap;
-  }
 
   .gf-pat-notices {
     border-left: 3px solid var(--gf-pat-stale);

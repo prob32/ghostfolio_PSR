@@ -3,12 +3,19 @@
  * tab, without Angular, so that they can be tested on their own. Every value
  * is a share or a loading; the tab never shows an amount of money.
  */
-import { PAT_FACTOR_T_STAT_THRESHOLD } from '@ghostfolio/common/pat/factors';
+import {
+  PAT_FACTOR_BLOCKS,
+  PAT_FACTOR_HOLDING_BLOCKS,
+  PAT_FACTOR_T_STAT_THRESHOLD
+} from '@ghostfolio/common/pat/factors';
 import type {
   PatFactorBlock,
+  PatFactorBlockView,
+  PatFactorHoldingBlock,
   PatFactorHoldingView,
   PatFactorKey,
   PatFactorView,
+  PatGuardrailMetric,
   PatGuardrailView,
   PatTicketImpact
 } from '@ghostfolio/common/pat/factors';
@@ -90,6 +97,15 @@ export const BLOCK_SERIES: Record<PatFactorBlock, 1 | 2 | 3> = {
   TOTAL: 3
 };
 
+/** The neutral ink, e.g. for the share of the money next to its risk */
+export const NEUTRAL_SERIES = 0;
+
+/** Series of the before and after of a ticket: the after is the total */
+export const IMPACT_SERIES = {
+  AFTER: BLOCK_SERIES.TOTAL,
+  NOW: NEUTRAL_SERIES
+} as const;
+
 export const REGION_LABELS = {
   DEVELOPED_EX_US: 'Developed ex US factors',
   EMERGING: 'Emerging factors',
@@ -153,11 +169,75 @@ export interface PatImpactRow {
   after: string;
   before: string;
   change: string;
-  /** -1 away from the goal, 0 none, 1 toward it, null without a goal */
+  /**
+   * For a guardrail: 1 better (down for a limit, up for a goal), -1 worse,
+   * 0 no change; null for a measure without a goal
+   */
   direction: -1 | 0 | 1 | null;
   id: string;
   label: string;
 }
+
+interface ChangeFormat {
+  digits: number;
+  scale: number;
+  unit: string;
+}
+
+const LOADING_CHANGE: ChangeFormat = { digits: 2, scale: 1, unit: '' };
+
+const SHARE_CHANGE: ChangeFormat = { digits: 1, scale: 100, unit: ' pts' };
+
+/** How each metric of a guardrail reads, in one place */
+const GUARDRAIL_FORMATS: Record<
+  PatGuardrailMetric,
+  {
+    change: ChangeFormat;
+    detail?: (guardrail: PatGuardrailView) => string | null;
+    format: (value: number) => string;
+  }
+> = {
+  EXPENSE_RATIO: {
+    change: { digits: 3, scale: 100, unit: ' pts' },
+    format: (value) => {
+      return formatShare(value, 2);
+    }
+  },
+  GROUP_SHARE: {
+    change: SHARE_CHANGE,
+    format: (value) => {
+      return formatShare(value);
+    }
+  },
+  LARGEST_POSITION: {
+    change: SHARE_CHANGE,
+    detail: ({ largestSymbol }) => {
+      return largestSymbol ?? null;
+    },
+    format: (value) => {
+      return formatShare(value);
+    }
+  },
+  NON_US_SHARE: {
+    change: SHARE_CHANGE,
+    format: (value) => {
+      return formatShare(value);
+    }
+  },
+  SECTOR_VS_BENCHMARK: {
+    change: { digits: 2, scale: 1, unit: 'x' },
+    detail: ({ benchmarkShare, sector, sectorShare }) => {
+      return sectorShare === undefined || benchmarkShare === undefined
+        ? null
+        : `${sector}: ${formatShare(sectorShare)} vs ${formatShare(
+            benchmarkShare
+          )} of the benchmark`;
+    },
+    format: (value) => {
+      return `${value.toFixed(2)}x the benchmark`;
+    }
+  }
+};
 
 /** Room past the longest bar for its label, as a multiple of its length */
 const LABEL_ROOM = 1.4;
@@ -218,46 +298,52 @@ export function getBarGeometry(
   return { left: Math.min(zero, end), width: Math.abs(end - zero), zero };
 }
 
+export function getBlockView(
+  view: PatFactorView,
+  block: PatFactorBlock
+): PatFactorBlockView | undefined {
+  return view.blocks.find((item) => {
+    return item.block === block;
+  });
+}
+
+/** The parts which hold invested money, in their fixed order */
+export function getHoldingBlocks(view: PatFactorView): PatFactorHoldingBlock[] {
+  return PAT_FACTOR_HOLDING_BLOCKS.filter((block) => {
+    return (getBlockView(view, block)?.shareOfInvested ?? 0) > 0;
+  });
+}
+
 /** Grouped rows: each tilt with a bar for Iron Gate, your money and total */
 export function getLeanRows(view: PatFactorView): PatBarRow[] {
   return TILT_KEYS.map((factor) => {
-    const label = FACTOR_LABELS[factor];
-
     return {
+      ...getLeanRowLabels(factor),
       bars: view.blocks.flatMap<PatBar>((block) => {
         if (block.exposure === null) {
           return [];
         }
 
-        const value = block.exposure[factor];
-        const push =
-          block.push === null
-            ? ''
-            : `; adds ${formatLoading(block.push[factor])} to the total`;
-
         return [
-          {
-            value,
-            label: formatLoading(value),
+          getLeanBar({
+            factor,
+            name: BLOCK_LABELS[block.block],
             series: BLOCK_SERIES[block.block],
-            tooltip: `${BLOCK_LABELS[block.block]}: ${formatLoading(value)}, leans to ${
-              value >= 0 ? label.above : label.below
-            }${push}`
-          }
+            suffix:
+              block.push === null
+                ? ''
+                : `; adds ${formatLoading(block.push[factor])} to the total`,
+            value: block.exposure[factor]
+          })
         ];
-      }),
-      id: factor,
-      label: label.name,
-      sublabel: `${label.poles[0]} ← → ${label.poles[1]}`
+      })
     };
   });
 }
 
 /** What each part adds to the total's lean; the bars add up to the total */
 export function getPushRows(view: PatFactorView): PatBarRow[] {
-  const total = view.blocks.find(({ block }) => {
-    return block === 'TOTAL';
-  });
+  const total = getBlockView(view, 'TOTAL');
 
   return TILT_KEYS.map((factor) => {
     return {
@@ -287,21 +373,27 @@ export function getPushRows(view: PatFactorView): PatBarRow[] {
 }
 
 /**
- * How much loading the own money would need to move the total by 0.10, the
- * lever of the completion portfolio
+ * How far the lean of the own money has to move to move the total's lean by
+ * 0.10, the lever of the completion portfolio. The leans weigh the scored
+ * money, so the share is that of the scored money.
  */
 export function getLeverText(view: PatFactorView) {
-  const own = view.blocks.find(({ block }) => {
-    return block === 'OWN';
-  });
+  const own = getBlockView(view, 'OWN');
+  const total = getBlockView(view, 'TOTAL');
 
-  if (!own || !(own.shareOfInvested > 0) || !view.ironGateConfigured) {
+  if (!own || !total || !(total.coverage > 0) || !view.ironGateConfigured) {
     return null;
   }
 
-  return `Your money is ${formatShare(own.shareOfInvested)} of invested money, so moving the total's lean by 0.10 takes a lean of ${(
-    0.1 / own.shareOfInvested
-  ).toFixed(2)} on your money alone.`;
+  const share = (own.shareOfInvested * own.coverage) / total.coverage;
+
+  if (!(share > 0)) {
+    return null;
+  }
+
+  return `Your money is ${formatShare(share)} of the scored money, so moving the total's lean by 0.10 takes a change of ${(
+    0.1 / share
+  ).toFixed(2)} in the lean of your money.`;
 }
 
 /** The holdings which move the total's loading on a factor most */
@@ -385,16 +477,16 @@ export function getRiskRows({
     return [];
   }
 
-  const rows: PatBarRow[] = view.blocks
-    .filter(({ block }) => {
-      return block !== 'TOTAL';
+  const rows = getHoldingBlocks(view)
+    .flatMap((block) => {
+      return getBlockView(view, block) ?? [];
     })
-    .map((block) => {
+    .map<PatBarRow>((block) => {
       return {
         bars: [
           {
             label: formatShare(block.shareOfInvested),
-            series: 0,
+            series: NEUTRAL_SERIES,
             tooltip: `${BLOCK_LABELS[block.block]}: ${formatShare(block.shareOfInvested)} of invested money`,
             value: block.shareOfInvested
           },
@@ -427,7 +519,7 @@ export function getRiskRows({
         bars: [
           {
             label: formatShare(holding.weight),
-            series: 0,
+            series: NEUTRAL_SERIES,
             tooltip: `${holding.symbol}: ${formatShare(holding.weight)} of invested money`,
             value: holding.weight
           },
@@ -449,13 +541,29 @@ export function getRiskRows({
 
 /** Legend of the parts which have bars, in their fixed order */
 export function getBlockLegend(blocks: PatFactorBlock[]): PatLegendItem[] {
-  return (['IRON_GATE', 'OWN', 'TOTAL'] as const)
-    .filter((block) => {
-      return blocks.includes(block);
+  return PAT_FACTOR_BLOCKS.filter((block) => {
+    return blocks.includes(block);
+  }).map((block) => {
+    return { label: BLOCK_LABELS[block], series: BLOCK_SERIES[block] };
+  });
+}
+
+/** Legend of the chart of money and risk */
+export function getRiskLegend(view: PatFactorView): PatLegendItem[] {
+  return [
+    { label: 'Share of money', series: NEUTRAL_SERIES },
+    ...getHoldingBlocks(view).map((block) => {
+      return {
+        label: `Share of risk: ${BLOCK_LABELS[block]}`,
+        series: BLOCK_SERIES[block]
+      };
     })
-    .map((block) => {
-      return { label: BLOCK_LABELS[block], series: BLOCK_SERIES[block] };
-    });
+  ];
+}
+
+/** The notices of a ticket's legs, then those of the after view */
+export function getImpactNotices(impact: PatTicketImpact) {
+  return [...new Set([...impact.notices, ...impact.after.notices])];
 }
 
 /** The headline numbers above the charts */
@@ -535,36 +643,30 @@ export function getRiskSummary(view: PatFactorView) {
 
 /** The total's tilts now and after the orders of a ticket */
 export function getImpactBarRows(impact: PatTicketImpact): PatBarRow[] {
-  const total = (view: PatFactorView) => {
-    return view.blocks.find(({ block }) => {
-      return block === 'TOTAL';
-    })?.exposure;
-  };
-  const before = total(impact.before);
-  const after = total(impact.after);
+  const before = getBlockView(impact.before, 'TOTAL')?.exposure;
+  const after = getBlockView(impact.after, 'TOTAL')?.exposure;
 
   if (!before || !after) {
     return [];
   }
 
   return TILT_KEYS.map((factor) => {
-    const label = FACTOR_LABELS[factor];
-    const bar = (name: string, value: number, series: 0 | 3): PatBar => {
-      return {
-        series,
-        value,
-        label: formatLoading(value),
-        tooltip: `${name}: ${formatLoading(value)}, leans to ${
-          value >= 0 ? label.above : label.below
-        }`
-      };
-    };
-
     return {
-      bars: [bar('Now', before[factor], 0), bar('After', after[factor], 3)],
-      id: factor,
-      label: label.name,
-      sublabel: `${label.poles[0]} ← → ${label.poles[1]}`
+      ...getLeanRowLabels(factor),
+      bars: [
+        getLeanBar({
+          factor,
+          name: 'Now',
+          series: IMPACT_SERIES.NOW,
+          value: before[factor]
+        }),
+        getLeanBar({
+          factor,
+          name: 'After',
+          series: IMPACT_SERIES.AFTER,
+          value: after[factor]
+        })
+      ]
     };
   });
 }
@@ -602,7 +704,7 @@ export function getGuardrailRows(view: PatFactorView): PatGuardrailRow[] {
         guardrail.coverage !== null && guardrail.coverage < 0.995
           ? `covers ${formatShare(guardrail.coverage, 0)} of the money`
           : null,
-      detail: getGuardrailDetail(guardrail),
+      detail: GUARDRAIL_FORMATS[guardrail.metric].detail?.(guardrail) ?? null,
       id: guardrail.id,
       label: guardrail.label,
       source: guardrail.source,
@@ -624,9 +726,9 @@ export function getGuardrailRows(view: PatFactorView): PatGuardrailRow[] {
 }
 
 /**
- * The guardrails, then the leans of the total and of your money, before and
- * after a ticket. The guardrails come first, as they say whether the ticket
- * moves the portfolio toward the framework.
+ * The guardrails, then the beta and the leans of the total and of your
+ * money, before and after a ticket. The guardrails come first, as they say
+ * whether the ticket moves the portfolio the way the framework wants.
  */
 export function getImpactRows(impact: PatTicketImpact): PatImpactRow[] {
   const rows: PatImpactRow[] = [];
@@ -644,16 +746,7 @@ export function getImpactRows(impact: PatTicketImpact): PatImpactRow[] {
     rows.push({
       after: formatGuardrailValue(guardrail, valueAfter),
       before: formatGuardrailValue(guardrail, guardrail.value),
-      change: formatChange(
-        delta,
-        guardrail.metric === 'SECTOR_VS_BENCHMARK'
-          ? { digits: 2, scale: 1, unit: 'x' }
-          : {
-              digits: guardrail.metric === 'EXPENSE_RATIO' ? 3 : 1,
-              scale: 100,
-              unit: ' pts'
-            }
-      ),
+      change: formatChange(delta, GUARDRAIL_FORMATS[guardrail.metric].change),
       direction:
         delta === null || Math.abs(delta) < 1e-9
           ? 0
@@ -666,31 +759,29 @@ export function getImpactRows(impact: PatTicketImpact): PatImpactRow[] {
   }
 
   for (const block of ['TOTAL', 'OWN'] as const) {
-    const before = impact.before.blocks.find((item) => {
-      return item.block === block;
-    });
-    const after = impact.after.blocks.find((item) => {
-      return item.block === block;
-    });
+    const before = getBlockView(impact.before, block);
+    const after = getBlockView(impact.after, block);
 
-    for (const factor of TILT_KEYS) {
+    for (const factor of ['mkt' as const, ...TILT_KEYS]) {
       const valueBefore = before?.exposure?.[factor] ?? null;
       const valueAfter = after?.exposure?.[factor] ?? null;
+      // A beta reads as a number, e.g. 1.03; a tilt as a signed lean
+      const format = factor === 'mkt' ? formatBeta : formatLoading;
 
       rows.push({
-        after: formatLoading(valueAfter),
-        before: formatLoading(valueBefore),
+        after: format(valueAfter),
+        before: format(valueBefore),
         change: formatChange(
           valueBefore === null || valueAfter === null
             ? null
             : valueAfter - valueBefore,
-          { digits: 2, scale: 1, unit: '' }
+          LOADING_CHANGE
         ),
         direction: null,
         id: `${block}-${factor}`,
-        label: `${FACTOR_LABELS[factor].name} lean, ${BLOCK_LABELS[
-          block
-        ].toLowerCase()}`
+        label: `${FACTOR_LABELS[factor].name}${
+          factor === 'mkt' ? '' : ' lean'
+        }, ${BLOCK_LABELS[block].toLowerCase()}`
       });
     }
 
@@ -703,7 +794,7 @@ export function getImpactRows(impact: PatTicketImpact): PatImpactRow[] {
           before && after
             ? after.shareOfInvested - before.shareOfInvested
             : null,
-          { digits: 1, scale: 100, unit: ' pts' }
+          SHARE_CHANGE
         ),
         direction: null,
         id: `${block}-share`,
@@ -723,14 +814,14 @@ export function formatGuardrailValue(
     return '–';
   }
 
-  switch (guardrail.metric) {
-    case 'SECTOR_VS_BENCHMARK':
-      return `${value.toFixed(2)}x the benchmark`;
-    case 'EXPENSE_RATIO':
-      return formatShare(value, 2);
-    default:
-      return formatShare(value);
-  }
+  return GUARDRAIL_FORMATS[guardrail.metric].format(value);
+}
+
+/** e.g. 1.03 */
+function formatBeta(value: number | null | undefined) {
+  return value === null || value === undefined || !Number.isFinite(value)
+    ? '–'
+    : value.toFixed(2);
 }
 
 /** Rounds up to a fifth of a power of ten, e.g. 0.127 to 0.14 */
@@ -763,7 +854,7 @@ function formatDate(value: string) {
  */
 function formatChange(
   delta: number | null,
-  { digits, scale, unit }: { digits: number; scale: number; unit: string }
+  { digits, scale, unit }: ChangeFormat
 ) {
   if (delta === null || !Number.isFinite(delta)) {
     return '–';
@@ -783,18 +874,39 @@ function formatChange(
   return `${value > 0 ? '+' : ''}${value.toFixed(digits)}${unit}`;
 }
 
-function getGuardrailDetail(guardrail: PatGuardrailView) {
-  switch (guardrail.metric) {
-    case 'LARGEST_POSITION':
-      return guardrail.largestSymbol ?? null;
-    case 'SECTOR_VS_BENCHMARK':
-      return guardrail.sectorShare === undefined ||
-        guardrail.benchmarkShare === undefined
-        ? null
-        : `${guardrail.sector}: ${formatShare(guardrail.sectorShare)} vs ${formatShare(
-            guardrail.benchmarkShare
-          )} of the benchmark`;
-    default:
-      return null;
-  }
+/** A bar of a lean, with the words for the side it leans to */
+function getLeanBar({
+  factor,
+  name,
+  series,
+  suffix = '',
+  value
+}: {
+  factor: PatFactorKey;
+  name: string;
+  series: PatBar['series'];
+  suffix?: string;
+  value: number;
+}): PatBar {
+  const label = FACTOR_LABELS[factor];
+
+  return {
+    series,
+    value,
+    label: formatLoading(value),
+    tooltip: `${name}: ${formatLoading(value)}, leans to ${
+      value >= 0 ? label.above : label.below
+    }${suffix}`
+  };
+}
+
+/** The name of a factor and the words at the two ends of its row */
+function getLeanRowLabels(factor: PatFactorKey) {
+  const label = FACTOR_LABELS[factor];
+
+  return {
+    id: factor,
+    label: label.name,
+    sublabel: `${label.poles[0]} ← → ${label.poles[1]}`
+  };
 }

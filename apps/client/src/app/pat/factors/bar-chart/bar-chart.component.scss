@@ -2,13 +2,10 @@
 
 :host {
   @include factors.theme-variables;
+  @include factors.layout;
   @include factors.series;
 
   display: block;
-
-  .gf-pat-gap {
-    gap: 0.25rem 1rem;
-  }
 
   .gf-pat-swatch {
     border-radius: 2px;

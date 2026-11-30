@@ -25,6 +25,21 @@
   --gf-pat-zero: rgba(var(--palette-foreground-text-dark), 0.5);
 }
 
+// Shared by the parts of the tab: a gap for legends and keys, wider than
+// the .gf-pat-gap of the research styles, and a pill around a short status
+@mixin layout {
+  .gf-pat-gap-wide {
+    gap: 0.25rem 1rem;
+  }
+
+  .gf-pat-pill {
+    border: 1px solid currentColor;
+    border-radius: 1rem;
+    padding: 0 0.5rem;
+    white-space: nowrap;
+  }
+}
+
 @mixin series {
   .gf-pat-series-0 {
     background-color: var(--gf-pat-ink);

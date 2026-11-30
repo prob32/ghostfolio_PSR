@@ -9,6 +9,7 @@ import { DataSource } from '@ghostfolio/prisma/enums';
 import {
   PAT_FACTOR_BLOCKS,
   PAT_FACTOR_FREQUENCIES,
+  PAT_FACTOR_HOLDING_BLOCKS,
   PAT_FACTOR_KEYS,
   PAT_FACTOR_REGIONS,
   PAT_GUARDRAIL_COMPARISONS,
@@ -18,6 +19,8 @@ import {
 export type PatFactorBlock = (typeof PAT_FACTOR_BLOCKS)[number];
 
 export type PatFactorFrequency = (typeof PAT_FACTOR_FREQUENCIES)[number];
+
+export type PatFactorHoldingBlock = (typeof PAT_FACTOR_HOLDING_BLOCKS)[number];
 
 export type PatFactorKey = (typeof PAT_FACTOR_KEYS)[number];
 
@@ -86,7 +89,10 @@ export interface PatGuardrail {
   metric: PatGuardrailMetric;
   /** Part of the portfolio which is measured, TOTAL unless given */
   scope?: PatFactorBlock;
-  /** For SECTOR_VS_BENCHMARK, e.g. Healthcare */
+  /**
+   * For SECTOR_VS_BENCHMARK, e.g. Healthcare; without it, the sector with
+   * the largest ratio counts, and the view names it here
+   */
   sector?: string;
   /** e.g. strategy framework v1, section 2 */
   source: string;
@@ -175,7 +181,7 @@ export interface PatFactorHoldingScore {
 }
 
 export interface PatFactorHoldingView {
-  block: Exclude<PatFactorBlock, 'TOTAL'>;
+  block: PatFactorHoldingBlock;
   dataSource: DataSource;
   name: string;
   /** Share of the total's variance; null without a covariance */
@@ -203,7 +209,7 @@ export interface PatGuardrailView extends PatGuardrail {
   coverage: number | null;
   /** For SECTOR_VS_BENCHMARK: the sector's share of the benchmark */
   benchmarkShare?: number;
-  /** For LARGEST_POSITION: the symbol of the largest position */
+  /** For LARGEST_POSITION: the symbol of the largest single name */
   largestSymbol?: string;
   scope: PatFactorBlock;
   /** For SECTOR_VS_BENCHMARK: the sector's share of the measured money */

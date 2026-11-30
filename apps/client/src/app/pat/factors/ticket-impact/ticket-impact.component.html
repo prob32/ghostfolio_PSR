@@ -30,6 +30,10 @@
     />
   }
 
+  <p class="small text-body-secondary">
+    Better or worse says whether a guardrail moves the way your framework wants:
+    down for a limit, up for a goal.
+  </p>
   <div class="overflow-x-auto">
     <table class="gf-pat-impact-table w-100">
       <thead>
@@ -53,9 +57,9 @@
             >
               {{ row.change }}
               @if (row.direction === 1) {
-                <span class="d-block gf-pat-direction">▲ toward target</span>
+                <span class="d-block gf-pat-direction">✓ better</span>
               } @else if (row.direction === -1) {
-                <span class="d-block gf-pat-direction">▼ away from target</span>
+                <span class="d-block gf-pat-direction">✗ worse</span>
               }
             </td>
           </tr>
@@ -64,9 +68,9 @@
     </table>
   </div>
 
-  @if (data.notices.length > 0) {
+  @if (notices().length > 0) {
     <ul class="mb-0 mt-2 ps-3 small text-body-secondary">
-      @for (notice of data.notices; track notice) {
+      @for (notice of notices(); track notice) {
         <li>{{ notice }}</li>
       }
     </ul>

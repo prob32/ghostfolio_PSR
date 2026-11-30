@@ -168,6 +168,24 @@ describe('buildFactorView', () => {
     expect(view.notices.join(' ')).toContain('SWVXX');
   });
 
+  it('gives an empty part no lean and no push', () => {
+    const view = buildFactorView({
+      computedAt: NOW,
+      ironGateConfigured: false,
+      model: model({ cashLikeSymbols: ['SWVXX'] }),
+      positions: POSITIONS.map((item) => {
+        return { ...item, block: 'OWN' as const };
+      })
+    });
+
+    const [ironGate, own] = view.blocks;
+
+    expect(ironGate.exposure).toBeNull();
+    expect(ironGate.push).toBeNull();
+    expect(ironGate.shareOfInvested).toBe(0);
+    expect(own.push.hml).toBeCloseTo(view.blocks[2].exposure.hml);
+  });
+
   it('says what is missing without a model or Iron Gate accounts', () => {
     const view = buildFactorView({
       computedAt: NOW,
@@ -241,6 +259,15 @@ describe('buildFactorView', () => {
           },
           {
             comparison: 'AT_MOST',
+            id: 'largest-own',
+            label: 'Largest name of your money',
+            metric: 'LARGEST_POSITION',
+            scope: 'OWN',
+            source: 'framework',
+            target: 0.1
+          },
+          {
+            comparison: 'AT_MOST',
             id: 'mega',
             label: 'Mega-caps',
             metric: 'GROUP_SHARE',
@@ -267,6 +294,15 @@ describe('buildFactorView', () => {
           },
           {
             comparison: 'AT_MOST',
+            id: 'sector',
+            label: 'No sector over 2x the S&P 500',
+            metric: 'SECTOR_VS_BENCHMARK',
+            scope: 'OWN',
+            source: 'framework',
+            target: 2
+          },
+          {
+            comparison: 'AT_MOST',
             id: 'fee',
             label: 'Fee',
             metric: 'EXPENSE_RATIO',
@@ -288,6 +324,9 @@ describe('buildFactorView', () => {
       status: 'MISSED'
     });
     expect(byId.largest.value).toBeCloseTo(0.6);
+    // Your money holds only a fund, which is many names, not one
+    expect(byId['largest-own']).toMatchObject({ status: 'MET', value: 0 });
+    expect(byId['largest-own'].largestSymbol).toBeUndefined();
     expect(byId.mega.value).toBeCloseTo(0.8);
     expect(byId['non-us'].value).toBeCloseTo(0.2 * 0.6);
     expect(byId['non-us'].status).toBe('MET');
@@ -295,6 +334,13 @@ describe('buildFactorView', () => {
     expect(byId.health.benchmarkShare).toBe(0.1);
     expect(byId.health.value).toBeCloseTo(1);
     expect(byId.health.status).toBe('MET');
+    // Without a sector, the one furthest above its benchmark weight counts
+    expect(byId.sector).toMatchObject({
+      benchmarkShare: 0.04,
+      sector: 'Energy',
+      status: 'MISSED'
+    });
+    expect(byId.sector.value).toBeCloseTo(0.5 / 0.04);
     expect(byId.fee.value).toBeCloseTo(0.003);
     expect(byId.fee.status).toBe('MISSED');
     expect(byId.fee.scope).toBe('OWN');
@@ -366,14 +412,17 @@ describe('getLegValueChange', () => {
 describe('applyValueChanges', () => {
   it('moves the money between the holdings and the cash of the part', () => {
     const { notices, positions } = applyValueChanges({
+      cashByAccount: new Map([['individual', 150]]),
       changes: [
         {
+          accountId: 'individual',
           block: 'OWN',
           dataSource: DataSource.YAHOO,
           symbol: 'FUND',
           value: -200
         },
         {
+          accountId: 'individual',
           block: 'OWN',
           dataSource: DataSource.YAHOO,
           profile: { countries: [{ code: 'BR', weight: 1 }], name: 'New' },
@@ -398,8 +447,10 @@ describe('applyValueChanges', () => {
 
   it('assumes new money when the buys cost more than the cash', () => {
     const { notices, positions } = applyValueChanges({
+      cashByAccount: new Map([['individual', 150]]),
       changes: [
         {
+          accountId: 'individual',
           block: 'OWN',
           dataSource: DataSource.YAHOO,
           symbol: 'FUND',
@@ -409,9 +460,34 @@ describe('applyValueChanges', () => {
       positions: POSITIONS
     });
 
-    expect(notices).toHaveLength(1);
+    expect(notices).toEqual([
+      'The buys of FUND cost more than the cash of their account; the after view assumes new money for the difference.'
+    ]);
     expect(positions.find(({ symbol }) => symbol === 'USD').value).toBe(0);
     expect(positions.find(({ symbol }) => symbol === 'FUND').value).toBe(600);
+  });
+
+  it('pays a buy from the cash of its own account only', () => {
+    // The 150 of cash sit in another account of the same part, e.g. an IRA
+    const { notices, positions } = applyValueChanges({
+      cashByAccount: new Map([
+        ['individual', 0],
+        ['ira', 150]
+      ]),
+      changes: [
+        {
+          accountId: 'individual',
+          block: 'OWN',
+          dataSource: DataSource.YAHOO,
+          symbol: 'FUND',
+          value: 100
+        }
+      ],
+      positions: POSITIONS
+    });
+
+    expect(notices).toHaveLength(1);
+    expect(positions.find(({ symbol }) => symbol === 'USD').value).toBe(150);
   });
 });
 
@@ -457,6 +533,31 @@ describe('getFactorModelProblems', () => {
         }
       ]
     });
+    const { payload: withBenchmark } = model({
+      benchmark: {
+        label: 'S&P 500',
+        sectors: [{ name: 'Energy', weight: 0.04 }]
+      },
+      guardrails: [
+        {
+          comparison: 'AT_LEAST',
+          id: 'health',
+          label: 'Healthcare',
+          metric: 'SECTOR_VS_BENCHMARK',
+          sector: 'Healthcare',
+          source: 'framework',
+          target: 0.5
+        },
+        {
+          comparison: 'AT_MOST',
+          id: 'sector',
+          label: 'No sector over 2x',
+          metric: 'SECTOR_VS_BENCHMARK',
+          source: 'framework',
+          target: 2
+        }
+      ]
+    });
 
     payload.scores.push(score('AAA', {}));
 
@@ -467,8 +568,10 @@ describe('getFactorModelProblems', () => {
       'covariance.lowerTriangle needs 3 values for 2 symbols, not 2',
       'guardrail mega needs symbols',
       'guardrails name mega more than once',
-      'guardrail mega needs a sector',
       'guardrail mega needs a benchmark'
+    ]);
+    expect(getFactorModelProblems(withBenchmark)).toEqual([
+      'guardrail health names Healthcare, which the benchmark does not weigh'
     ]);
   });
 });

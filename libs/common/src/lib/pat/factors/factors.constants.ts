@@ -9,9 +9,6 @@
  */
 export const PAT_FACTOR_KEYS = ['mkt', 'smb', 'hml', 'rmw', 'cma'] as const;
 
-/** The four tilts, without the market beta */
-export const PAT_FACTOR_TILT_KEYS = ['smb', 'hml', 'rmw', 'cma'] as const;
-
 /** Markets whose own factors score a symbol, e.g. DFEM on Emerging factors */
 export const PAT_FACTOR_REGIONS = [
   'US',
@@ -22,20 +19,30 @@ export const PAT_FACTOR_REGIONS = [
 export const PAT_FACTOR_FREQUENCIES = ['DAILY', 'WEEKLY', 'MONTHLY'] as const;
 
 /**
- * Parts of the portfolio. IRON_GATE: the accounts of PAT_IRON_GATE_ACCOUNT_IDS,
- * which an advisor manages; OWN: every other account; TOTAL: both.
+ * Parts of the portfolio which hold money. IRON_GATE: the accounts of
+ * PAT_IRON_GATE_ACCOUNT_IDS, which an advisor manages; OWN: every other
+ * account.
  */
-export const PAT_FACTOR_BLOCKS = ['IRON_GATE', 'OWN', 'TOTAL'] as const;
+export const PAT_FACTOR_HOLDING_BLOCKS = ['IRON_GATE', 'OWN'] as const;
+
+/** The parts of the portfolio and TOTAL, both of them */
+export const PAT_FACTOR_BLOCKS = [
+  ...PAT_FACTOR_HOLDING_BLOCKS,
+  'TOTAL'
+] as const;
 
 /**
  * What a guardrail measures, each as a share of the invested money (cash and
  * money market funds left out):
- * - LARGEST_POSITION: the largest single holding, held directly
- * - GROUP_SHARE: the symbols of the guardrail together, held directly
+ * - LARGEST_POSITION: the largest single name, i.e. a stock held directly;
+ *   funds hold many names and are left out
+ * - GROUP_SHARE: the symbols of the guardrail together, held directly (not
+ *   through funds, as in the baseline of the framework)
  * - NON_US_SHARE: the countries other than the United States, by the
  *   countries of each holding
  * - SECTOR_VS_BENCHMARK: the share of a sector, divided by its share of the
- *   benchmark (e.g. 0.5 is half the weight of the S&P 500)
+ *   benchmark (e.g. 0.5 is half the weight of the S&P 500); without a sector,
+ *   the sector with the largest ratio
  * - EXPENSE_RATIO: the expense ratio of the funds, weighted by value
  */
 export const PAT_GUARDRAIL_METRICS = [
@@ -47,9 +54,6 @@ export const PAT_GUARDRAIL_METRICS = [
 ] as const;
 
 export const PAT_GUARDRAIL_COMPARISONS = ['AT_MOST', 'AT_LEAST'] as const;
-
-/** A key names a model in the path, e.g. FR-20261129T0340Z */
-export const PAT_FACTOR_MODEL_KEY_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 
 /** A guardrail id, e.g. mega-7 */
 export const PAT_GUARDRAIL_ID_PATTERN = /^[a-z0-9][a-z0-9-]{0,31}$/;

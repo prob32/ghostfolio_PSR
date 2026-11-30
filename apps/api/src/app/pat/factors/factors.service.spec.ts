@@ -154,7 +154,6 @@ function createService() {
     } as any,
     portfolioService as any,
     prismaService as any,
-    { user: { id: 'user-1', settings: { settings: {} } } } as any,
     {
       getSymbolProfiles: jest.fn(async () => {
         return [
@@ -194,6 +193,7 @@ describe('PatFactorsService', () => {
     const { service } = createService();
 
     const impact = await service.getTicketImpact({
+      baseCurrency: 'USD',
       key: 'T-2026-001',
       userId: 'user-1'
     });
