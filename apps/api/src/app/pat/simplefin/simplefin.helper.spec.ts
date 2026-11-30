@@ -6,6 +6,9 @@ import {
   getCashBalance,
   getHoldingAdjustments,
   getImpliedUnitPrice,
+  getQuantities,
+  getQuantityOnExDate,
+  getRecentlySoldSymbols,
   getSecurityNames,
   getTicketSaleSymbols,
   isAccountIncluded,
@@ -247,6 +250,154 @@ describe('SimpleFIN helper', () => {
           quantities: [10]
         })
       ).toBe(false);
+    });
+
+    it('explains a payment after a full sale by the shares held on the ex-date', () => {
+      expect(
+        isDividendPayment({
+          dividends,
+          activities: [
+            {
+              date: new Date('2023-06-01T12:00:00Z'),
+              quantity: 10,
+              symbol: 'VTI',
+              type: 'BUY'
+            },
+            {
+              date: new Date('2024-03-22T12:00:00Z'),
+              quantity: 10,
+              symbol: 'VTI',
+              type: 'SELL'
+            }
+          ],
+          amount: 5,
+          postedAt: new Date('2024-03-26T00:00:00Z'),
+          quantities: [0]
+        })
+      ).toBe(true);
+    });
+
+    it('explains a payment after a purchase by the shares held on the ex-date', () => {
+      expect(
+        isDividendPayment({
+          dividends,
+          activities: [
+            {
+              date: new Date('2023-06-01T12:00:00Z'),
+              quantity: 10,
+              symbol: 'VTI',
+              type: 'BUY'
+            },
+            {
+              date: new Date('2024-03-22T12:00:00Z'),
+              quantity: 1,
+              symbol: 'VTI',
+              type: 'BUY'
+            }
+          ],
+          amount: 5,
+          postedAt: new Date('2024-03-26T00:00:00Z'),
+          quantities: [11, 11]
+        })
+      ).toBe(true);
+    });
+  });
+
+  describe('getQuantities', () => {
+    it('sums the BUY and SELL activities per symbol', () => {
+      expect(
+        getQuantities([
+          { date: new Date(), quantity: 10, symbol: 'VTI', type: 'BUY' },
+          { date: new Date(), quantity: 4, symbol: 'VTI', type: 'SELL' },
+          { date: new Date(), quantity: 2, symbol: 'VXUS', type: 'BUY' }
+        ])
+      ).toEqual({ VTI: 6, VXUS: 2 });
+    });
+  });
+
+  describe('getQuantityOnExDate', () => {
+    const exDate = new Date('2024-03-20T00:00:00Z');
+
+    it('counts the shares of the days before the ex-date', () => {
+      expect(
+        getQuantityOnExDate({
+          exDate,
+          activities: [
+            {
+              date: new Date('2024-03-01T12:00:00Z'),
+              quantity: 10,
+              symbol: 'VTI',
+              type: 'BUY'
+            },
+            {
+              date: new Date('2024-03-19T23:00:00Z'),
+              quantity: 2,
+              symbol: 'VTI',
+              type: 'SELL'
+            }
+          ]
+        })
+      ).toBe(8);
+    });
+
+    it('keeps shares sold on the ex-date and leaves out shares bought on it', () => {
+      expect(
+        getQuantityOnExDate({
+          exDate,
+          activities: [
+            {
+              date: new Date('2024-03-01T12:00:00Z'),
+              quantity: 10,
+              symbol: 'VTI',
+              type: 'BUY'
+            },
+            {
+              date: new Date('2024-03-20T10:00:00Z'),
+              quantity: 10,
+              symbol: 'VTI',
+              type: 'SELL'
+            },
+            {
+              date: new Date('2024-03-20T15:00:00Z'),
+              quantity: 3,
+              symbol: 'VTI',
+              type: 'BUY'
+            }
+          ]
+        })
+      ).toBe(10);
+    });
+  });
+
+  describe('getRecentlySoldSymbols', () => {
+    const date = new Date('2024-05-15T12:00:00Z');
+
+    it('gives the symbols sold up to 45 days before the date', () => {
+      expect(
+        getRecentlySoldSymbols({
+          date,
+          activities: [
+            {
+              date: new Date('2024-03-31T12:00:00Z'),
+              quantity: 1,
+              symbol: 'VEA',
+              type: 'SELL'
+            },
+            {
+              date: new Date('2024-03-30T12:00:00Z'),
+              quantity: 1,
+              symbol: 'VWO',
+              type: 'SELL'
+            },
+            {
+              date: new Date('2024-05-01T12:00:00Z'),
+              quantity: 1,
+              symbol: 'VTI',
+              type: 'BUY'
+            }
+          ]
+        })
+      ).toEqual(new Set(['VEA']));
     });
   });
 

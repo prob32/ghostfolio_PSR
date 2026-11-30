@@ -11,7 +11,8 @@
  * 4. reconciles the share count per symbol with BUY and SELL activities,
  *    using the date and price of a matching trade transaction where there is
  *    one, books a forward stock split as a BUY at a unit price of 0, and
- *    imports dividends of held symbols. A transaction which only names the
+ *    imports dividends of held symbols and of symbols sold in the last
+ *    DIVIDEND_PAYMENT_DELAY_IN_DAYS. A transaction which only names the
  *    security, as Schwab sends them, gets its symbol by the name of a
  *    holding; a credit of it is a dividend only if the market data has a
  *    dividend which explains the amount.
@@ -75,6 +76,8 @@ import {
   getCashBalance,
   getHoldingAdjustments,
   getImpliedUnitPrice,
+  getQuantities,
+  getRecentlySoldSymbols,
   getSecurityNames,
   getTicketSaleSymbols,
   isAccountIncluded,
@@ -88,6 +91,7 @@ import {
 import type {
   DividendPerShare,
   HoldingAdjustment,
+  PositionActivity,
   SecurityName,
   SimplefinAccount
 } from './simplefin.interfaces';
@@ -549,9 +553,11 @@ export class SimplefinSyncService implements OnApplicationBootstrap {
       holdingsProvided: Array.isArray(simplefinAccount.holdings)
     };
 
-    const currentQuantities = accountId
-      ? await this.getCurrentQuantities({ accountId, userId: user.id })
-      : {};
+    const positionActivities = accountId
+      ? await this.getPositionActivities({ accountId, userId: user.id })
+      : [];
+
+    const currentQuantities = getQuantities(positionActivities);
 
     let adjustments: HoldingAdjustment[] = [];
     let isAccountHeldBack = false;
@@ -758,8 +764,10 @@ export class SimplefinSyncService implements OnApplicationBootstrap {
       summary[adjustment.type === 'BUY' ? 'buys' : 'sells']++;
     }
 
-    // Dividends only of positions which are held or booked in this run
-    const heldSymbols = new Set([
+    // Dividends only of positions which are held or booked in this run, or
+    // were sold recently, as a dividend of shares held on the ex-date may be
+    // paid after their sale
+    const dividendSymbols = new Set([
       ...Object.keys(currentQuantities).filter((symbol) => {
         return currentQuantities[symbol] > QUANTITY_TOLERANCE;
       }),
@@ -769,7 +777,11 @@ export class SimplefinSyncService implements OnApplicationBootstrap {
         })
         .map(({ symbol }) => {
           return symbol;
-        })
+        }),
+      ...getRecentlySoldSymbols({
+        activities: positionActivities,
+        date: balanceDate
+      })
     ]);
 
     const dividends = await this.prismaService.patSimplefinTransaction.findMany(
@@ -777,7 +789,7 @@ export class SimplefinSyncService implements OnApplicationBootstrap {
         where: {
           simplefinAccountId: simplefinAccount.id,
           status: 'STAGED',
-          symbol: { in: [...heldSymbols] },
+          symbol: { in: [...dividendSymbols] },
           type: 'DIVIDEND'
         }
       }
@@ -819,7 +831,8 @@ export class SimplefinSyncService implements OnApplicationBootstrap {
     }
 
     // Schwab names only the security: a credit is a dividend if the market
-    // data has one which explains the amount, never while shares are sold
+    // data has one which explains the amount. A credit of a symbol which this
+    // run sells waits for the next run, which knows the sale.
     const soldSymbols = new Set(
       adjustments
         .filter(({ type }) => {
@@ -837,12 +850,12 @@ export class SimplefinSyncService implements OnApplicationBootstrap {
           postedAt: { lte: balanceDate },
           simplefinAccountId: simplefinAccount.id,
           status: 'STAGED',
-          symbol: { in: [...heldSymbols] },
+          symbol: { in: [...dividendSymbols] },
           type: 'SECURITY_CREDIT'
         }
       })
-    ).filter(({ id }) => {
-      return !tradeTransactionIds.has(id);
+    ).filter(({ id, symbol }) => {
+      return !tradeTransactionIds.has(id) && !soldSymbols.has(symbol);
     });
 
     const firstActivityDates =
@@ -869,20 +882,22 @@ export class SimplefinSyncService implements OnApplicationBootstrap {
         return credit.symbol === symbol;
       });
 
-      const dividendsPerShare = soldSymbols.has(symbol)
-        ? []
-        : await this.getDividendsPerShare({
-            symbol,
-            from: subDays(
-              min(
-                creditsOfSymbol.map(({ postedAt }) => {
-                  return postedAt;
-                })
-              ),
-              DIVIDEND_PAYMENT_DELAY_IN_DAYS
-            ),
-            to: balanceDate
-          });
+      const dividendsPerShare = await this.getDividendsPerShare({
+        symbol,
+        from: subDays(
+          min(
+            creditsOfSymbol.map(({ postedAt }) => {
+              return postedAt;
+            })
+          ),
+          DIVIDEND_PAYMENT_DELAY_IN_DAYS
+        ),
+        to: balanceDate
+      });
+
+      const activitiesOfSymbol = positionActivities.filter((activity) => {
+        return activity.symbol === symbol;
+      });
 
       // A position which this run opens starts at the date of the balance
       const firstActivityDate =
@@ -891,6 +906,7 @@ export class SimplefinSyncService implements OnApplicationBootstrap {
 
       for (const credit of creditsOfSymbol) {
         const isDividend = isDividendPayment({
+          activities: activitiesOfSymbol,
           amount: credit.amount,
           dividends: dividendsPerShare,
           postedAt: credit.postedAt,
@@ -1064,19 +1080,20 @@ export class SimplefinSyncService implements OnApplicationBootstrap {
   }
 
   /**
-   * Share count per Yahoo symbol from the BUY and SELL activities of the
-   * account. Splits are not applied, hence a split shows up as a difference
-   * which the next sync reconciles.
+   * The BUY and SELL activities per Yahoo symbol of the account, which give
+   * its share counts. Splits are not applied, hence a split shows up as a
+   * difference which the next sync reconciles.
    */
-  private async getCurrentQuantities({
+  private async getPositionActivities({
     accountId,
     userId
   }: {
     accountId: string;
     userId: string;
-  }) {
+  }): Promise<PositionActivity[]> {
     const orders = await this.prismaService.order.findMany({
       select: {
+        date: true,
         quantity: true,
         SymbolProfile: { select: { symbol: true } },
         type: true
@@ -1089,15 +1106,14 @@ export class SimplefinSyncService implements OnApplicationBootstrap {
       }
     });
 
-    const quantities: Record<string, number> = {};
-
-    for (const { quantity, SymbolProfile, type } of orders) {
-      quantities[SymbolProfile.symbol] =
-        (quantities[SymbolProfile.symbol] ?? 0) +
-        (type === Type.BUY ? quantity : -quantity);
-    }
-
-    return quantities;
+    return orders.map(({ date, quantity, SymbolProfile, type }) => {
+      return {
+        date,
+        quantity,
+        symbol: SymbolProfile.symbol,
+        type: type === Type.BUY ? 'BUY' : 'SELL'
+      };
+    });
   }
 
   private async addMissingPrices(adjustments: HoldingAdjustment[]) {

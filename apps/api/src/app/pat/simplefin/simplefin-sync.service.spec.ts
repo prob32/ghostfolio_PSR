@@ -130,6 +130,7 @@ async function syncAccountLive({
   firstActivityDates = {},
   holdings,
   marketPrice,
+  positionActivities,
   tickets = []
 }: {
   credits?: { amount: number; id: string; postedAt: Date; symbol: string }[];
@@ -139,13 +140,26 @@ async function syncAccountLive({
   holdings?: unknown[];
   /** Quote which prices the adjustments without a price */
   marketPrice?: number;
+  /** BUY and SELL activities, by default one BUY per current quantity */
+  positionActivities?: {
+    date: Date;
+    quantity: number;
+    symbol: string;
+    type: 'BUY' | 'SELL';
+  }[];
   tickets?: unknown[];
 }) {
   const { accountBalanceService, prismaService, service } = createService();
 
   prismaService.patSimplefinTransaction.findMany.mockImplementation(
     ({ where }) => {
-      return Promise.resolve(where.type === 'SECURITY_CREDIT' ? credits : []);
+      return Promise.resolve(
+        where.type === 'SECURITY_CREDIT'
+          ? credits.filter(({ symbol }) => {
+              return !where.symbol?.in || where.symbol.in.includes(symbol);
+            })
+          : []
+      );
     }
   );
   prismaService.patTradeTicket.findMany.mockResolvedValue(tickets);
@@ -160,9 +174,17 @@ async function syncAccountLive({
     accountId: 'account',
     linkedAccount: 'existing'
   });
-  jest
-    .spyOn(service as any, 'getCurrentQuantities')
-    .mockResolvedValue(currentQuantities);
+  jest.spyOn(service as any, 'getPositionActivities').mockResolvedValue(
+    positionActivities ??
+      Object.entries(currentQuantities).map(([symbol, quantity]) => {
+        return {
+          quantity,
+          symbol,
+          date: new Date('2020-01-01T00:00:00Z'),
+          type: 'BUY'
+        };
+      })
+  );
   jest
     .spyOn(service as any, 'stageTransactions')
     .mockResolvedValue({ transactionsByType: {}, transactionsNew: 0 });
@@ -635,7 +657,7 @@ describe('SimplefinSyncService', () => {
       expect(activities).toEqual([]);
     });
 
-    it('never books a credit as a dividend while shares are sold', async () => {
+    it('leaves a credit for the next sync while shares of its symbol are sold', async () => {
       const { summary } = await syncAccountLive({
         credits: [credit],
         currentQuantities: { VTI: 10, VXUS: 1, VEA: 1, VWO: 1 },
@@ -653,6 +675,84 @@ describe('SimplefinSyncService', () => {
 
       expect(summary.sells).toBe(1);
       expect(summary.dividends).toBe(0);
+      expect(summary.creditsUnexplained).toBe(0);
+    });
+
+    it('books a dividend paid after a full sale by the shares held on the ex-date', async () => {
+      const { activities, summary } = await syncAccountLive({
+        positionActivities: [
+          {
+            date: new Date('2023-01-03T12:00:00Z'),
+            quantity: 10,
+            symbol: 'VTI',
+            type: 'BUY'
+          },
+          {
+            date: new Date('2023-11-08T12:00:00Z'),
+            quantity: 10,
+            symbol: 'VTI',
+            type: 'SELL'
+          },
+          {
+            date: new Date('2023-01-03T12:00:00Z'),
+            quantity: 1,
+            symbol: 'VXUS',
+            type: 'BUY'
+          }
+        ],
+        credits: [credit],
+        currentQuantities: {},
+        dividendsPerShare: [
+          { date: new Date('2023-11-06T00:00:00Z'), dividendPerShare: 0.85 }
+        ],
+        firstActivityDates: { VTI: new Date('2023-01-03T12:00:00Z') },
+        holdings: [{ market_value: '1', shares: '1', symbol: 'VXUS' }]
+      });
+
+      expect(summary.sells).toBe(0);
+      expect(summary.dividends).toBe(1);
+      expect(activities).toEqual([
+        expect.objectContaining({
+          symbol: 'VTI',
+          type: 'DIVIDEND',
+          unitPrice: 8.5
+        })
+      ]);
+    });
+
+    it('stops looking for dividends of a symbol 45 days after its sale', async () => {
+      const { activities, summary } = await syncAccountLive({
+        positionActivities: [
+          {
+            date: new Date('2023-01-03T12:00:00Z'),
+            quantity: 10,
+            symbol: 'VTI',
+            type: 'BUY'
+          },
+          {
+            date: new Date('2023-09-29T12:00:00Z'),
+            quantity: 10,
+            symbol: 'VTI',
+            type: 'SELL'
+          },
+          {
+            date: new Date('2023-01-03T12:00:00Z'),
+            quantity: 1,
+            symbol: 'VXUS',
+            type: 'BUY'
+          }
+        ],
+        credits: [{ ...credit, postedAt: new Date('2023-10-02T00:00:00Z') }],
+        currentQuantities: {},
+        dividendsPerShare: [
+          { date: new Date('2023-09-27T00:00:00Z'), dividendPerShare: 0.85 }
+        ],
+        firstActivityDates: { VTI: new Date('2023-01-03T12:00:00Z') },
+        holdings: [{ market_value: '1', shares: '1', symbol: 'VXUS' }]
+      });
+
+      expect(summary.dividends).toBe(0);
+      expect(activities).toEqual([]);
     });
   });
 
