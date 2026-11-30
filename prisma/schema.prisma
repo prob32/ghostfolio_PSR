@@ -444,6 +444,18 @@ model PatSimplefinAccount {
   @@index([userId])
 }
 
+// Fork (prob32/ghostfolio_PSR): the name under which SimpleFIN last listed
+// a security in the holdings of an account, so that a transaction which
+// names a security sold since, e.g. its last dividend, still gets its symbol
+model PatSimplefinSecurityName {
+  lastHeldAt         DateTime
+  name               String
+  simplefinAccountId String
+  symbol             String
+
+  @@id([simplefinAccountId, symbol])
+}
+
 model PatSimplefinSyncRun {
   dryRun       Boolean
   error        String?

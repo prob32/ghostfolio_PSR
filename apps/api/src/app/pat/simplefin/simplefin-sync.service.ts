@@ -12,10 +12,11 @@
  *    using the date and price of a matching trade transaction where there is
  *    one, books a forward stock split as a BUY at a unit price of 0, and
  *    imports dividends of held symbols and of symbols sold in the last
- *    DIVIDEND_PAYMENT_DELAY_IN_DAYS. A transaction which only names the
+ *    DIVIDEND_PAYMENT_DELAY_IN_DAYS days. A transaction which only names the
  *    security, as Schwab sends them, gets its symbol by the name of a
- *    holding; a credit of it is a dividend only if the market data has a
- *    dividend which explains the amount.
+ *    holding, or of a security held in those days; a credit of it is a
+ *    dividend only if the market data has a dividend which explains the
+ *    amount for the shares held on its ex-date.
  *
  * A failure is contained: an account which fails is reported in the summary
  * while the other accounts sync, and if the import of a batch is refused the
@@ -532,7 +533,10 @@ export class SimplefinSyncService implements OnApplicationBootstrap {
 
     const cashBalance = getCashBalance(simplefinAccount);
 
-    const securityNames = getSecurityNames(simplefinAccount.holdings);
+    const securityNames = await this.getKnownSecurityNames({
+      balanceDate,
+      simplefinAccount
+    });
 
     const { transactionsByType, transactionsNew } =
       await this.stageTransactions({ securityNames, simplefinAccount });
@@ -831,18 +835,8 @@ export class SimplefinSyncService implements OnApplicationBootstrap {
     }
 
     // Schwab names only the security: a credit is a dividend if the market
-    // data has one which explains the amount. A credit of a symbol which this
-    // run sells waits for the next run, which knows the sale.
-    const soldSymbols = new Set(
-      adjustments
-        .filter(({ type }) => {
-          return type === 'SELL';
-        })
-        .map(({ symbol }) => {
-          return symbol;
-        })
-    );
-
+    // data has one which explains the amount for the shares held on its
+    // ex-date, also when this run sells them
     const credits = (
       await this.prismaService.patSimplefinTransaction.findMany({
         orderBy: { postedAt: 'asc' },
@@ -854,8 +848,8 @@ export class SimplefinSyncService implements OnApplicationBootstrap {
           type: 'SECURITY_CREDIT'
         }
       })
-    ).filter(({ id, symbol }) => {
-      return !tradeTransactionIds.has(id) && !soldSymbols.has(symbol);
+    ).filter(({ id }) => {
+      return !tradeTransactionIds.has(id);
     });
 
     const firstActivityDates =
@@ -1063,6 +1057,63 @@ export class SimplefinSyncService implements OnApplicationBootstrap {
     });
 
     return { accountId: account.id, linkedAccount: 'created' };
+  }
+
+  /**
+   * The names of the securities which the account holds, and of those which
+   * it held in the last DIVIDEND_PAYMENT_DELAY_IN_DAYS days: a dividend paid
+   * after a full sale names a security which the holdings no longer list.
+   * Remembers the names of the holdings for the next syncs.
+   */
+  private async getKnownSecurityNames({
+    balanceDate,
+    simplefinAccount
+  }: {
+    balanceDate: Date;
+    simplefinAccount: SimplefinAccount;
+  }): Promise<SecurityName[]> {
+    const heldNames = getSecurityNames(simplefinAccount.holdings);
+
+    // One row per symbol, even if several lots list it
+    for (const [symbol, name] of new Map(
+      heldNames.map(({ name, symbol }) => {
+        return [symbol, name];
+      })
+    )) {
+      await this.prismaService.patSimplefinSecurityName.upsert({
+        create: {
+          name,
+          symbol,
+          lastHeldAt: balanceDate,
+          simplefinAccountId: simplefinAccount.id
+        },
+        update: { name, lastHeldAt: balanceDate },
+        where: {
+          simplefinAccountId_symbol: {
+            symbol,
+            simplefinAccountId: simplefinAccount.id
+          }
+        }
+      });
+    }
+
+    const formerNames =
+      await this.prismaService.patSimplefinSecurityName.findMany({
+        select: { name: true, symbol: true },
+        where: {
+          lastHeldAt: {
+            gte: subDays(balanceDate, DIVIDEND_PAYMENT_DELAY_IN_DAYS)
+          },
+          simplefinAccountId: simplefinAccount.id,
+          symbol: {
+            notIn: heldNames.map(({ symbol }) => {
+              return symbol;
+            })
+          }
+        }
+      });
+
+    return [...heldNames, ...formerNames];
   }
 
   private async getOrCreatePlatformId({

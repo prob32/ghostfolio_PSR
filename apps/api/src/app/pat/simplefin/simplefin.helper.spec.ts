@@ -216,6 +216,7 @@ describe('SimpleFIN helper', () => {
       expect(
         isDividendPayment({
           dividends,
+          activities: [],
           amount: 5.1,
           postedAt: new Date('2024-03-26T00:00:00Z'),
           quantities: [0, 10]
@@ -227,6 +228,7 @@ describe('SimpleFIN helper', () => {
       expect(
         isDividendPayment({
           dividends,
+          activities: [],
           amount: 6,
           postedAt: new Date('2024-03-26T00:00:00Z'),
           quantities: [10]
@@ -236,6 +238,7 @@ describe('SimpleFIN helper', () => {
       expect(
         isDividendPayment({
           dividends,
+          activities: [],
           amount: 5,
           postedAt: new Date('2024-03-19T00:00:00Z'),
           quantities: [10]
@@ -245,6 +248,7 @@ describe('SimpleFIN helper', () => {
       expect(
         isDividendPayment({
           dividends,
+          activities: [],
           amount: 5,
           postedAt: new Date('2024-06-01T00:00:00Z'),
           quantities: [10]

@@ -252,14 +252,14 @@ function matchSecurityName({
  * the dividend per share times one of the share counts
  */
 export function isDividendPayment({
-  activities = [],
+  activities,
   amount,
   dividends,
   postedAt,
   quantities
 }: {
   /** BUY and SELL activities of the symbol, for the shares on the ex-date */
-  activities?: PositionActivity[];
+  activities: PositionActivity[];
   amount: number;
   dividends: DividendPerShare[];
   postedAt: Date;
@@ -308,10 +308,7 @@ export function getQuantityOnExDate({
       return differenceInCalendarDays(exDate, date) > 0;
     })
     .reduce((quantity, activity) => {
-      return (
-        quantity +
-        (activity.type === 'BUY' ? activity.quantity : -activity.quantity)
-      );
+      return quantity + getSignedQuantity(activity);
     }, 0);
 }
 
@@ -345,12 +342,17 @@ export function getRecentlySoldSymbols({
 export function getQuantities(activities: PositionActivity[]) {
   const quantities: Record<string, number> = {};
 
-  for (const { quantity, symbol, type } of activities) {
-    quantities[symbol] =
-      (quantities[symbol] ?? 0) + (type === 'BUY' ? quantity : -quantity);
+  for (const activity of activities) {
+    quantities[activity.symbol] =
+      (quantities[activity.symbol] ?? 0) + getSignedQuantity(activity);
   }
 
   return quantities;
+}
+
+/** The change of the share count by an activity */
+function getSignedQuantity({ quantity, type }: PositionActivity) {
+  return type === 'BUY' ? quantity : -quantity;
 }
 
 /**
