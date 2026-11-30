@@ -15,6 +15,7 @@ import {
   isDividendPayment,
   isSuspiciousLiquidation,
   maskDigits,
+  mergeSecurityNames,
   normalizeSecurityName,
   normalizeSymbol,
   parseAccessUrl,
@@ -304,6 +305,37 @@ describe('SimpleFIN helper', () => {
           quantities: [11, 11]
         })
       ).toBe(true);
+    });
+  });
+
+  describe('mergeSecurityNames', () => {
+    const heldNames = [
+      { name: 'VANGUARD TOTAL STOCK MARKET ETF', symbol: 'VTI' }
+    ];
+
+    it('adds the names of former holdings', () => {
+      expect(
+        mergeSecurityNames({
+          heldNames,
+          formerNames: [
+            { name: 'VANGUARD TOTAL INTERNATIONAL STOCK ETF', symbol: 'VXUS' }
+          ]
+        })
+      ).toEqual([
+        ...heldNames,
+        { name: 'VANGUARD TOTAL INTERNATIONAL STOCK ETF', symbol: 'VXUS' }
+      ]);
+    });
+
+    it('leaves out a former name which matches a held one', () => {
+      expect(
+        mergeSecurityNames({
+          heldNames,
+          formerNames: [
+            { name: 'VANGUARD TOTAL STOCK MARKET', symbol: 'VTSAX' }
+          ]
+        })
+      ).toEqual(heldNames);
     });
   });
 

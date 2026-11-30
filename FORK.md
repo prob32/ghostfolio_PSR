@@ -145,10 +145,12 @@ a price within 15% of the market price. A credit becomes a dividend only if the
 market data has a dividend of the symbol with an ex-date up to 45 days before
 the payment and an amount per share which explains the credit within 5%, for
 the shares held on the ex-date or now. So that a dividend paid on or after a
-full sale is booked, the sync remembers the name of every held security, and
-for 45 days after a security leaves the holdings it still finds the symbol by
-that name and looks for the dividends of the symbol. These counters only
-inform, as the cash is right either way:
+full sale is booked, the sync remembers the name of every held security
+(`PatSimplefinSecurityName`). While Ghostfolio holds a symbol, and for 45 days
+after its last sale, the sync finds the symbol by that name and looks for its
+dividends. It knows only the names it has seen in the holdings since this was
+deployed. A credit of a symbol whose sale waits for a price waits with it.
+These counters only inform, as the cash is right either way:
 
 | Field                      | Meaning                                                                                 |
 | -------------------------- | --------------------------------------------------------------------------------------- |

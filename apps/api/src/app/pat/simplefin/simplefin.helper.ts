@@ -198,6 +198,30 @@ export function findSymbolBySecurityName({
 }
 
 /**
+ * The names of the held securities and of former ones, without a former
+ * name which matches a held one: it would leave a transaction which names
+ * the held security without a symbol
+ */
+export function mergeSecurityNames({
+  formerNames,
+  heldNames
+}: {
+  formerNames: SecurityName[];
+  heldNames: SecurityName[];
+}) {
+  return [
+    ...heldNames,
+    ...formerNames.filter(({ name }) => {
+      return !heldNames.some((heldName) => {
+        return Boolean(
+          matchSecurityName({ securityNames: [heldName], text: name })
+        );
+      });
+    })
+  ];
+}
+
+/**
  * The symbol whose name a text matches, with the words of the text after the
  * name; null if the text matches the names of two symbols
  */

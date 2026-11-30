@@ -692,6 +692,26 @@ describe('SimplefinSyncService', () => {
       );
     });
 
+    it('leaves a credit with a sale which waits for its price', async () => {
+      const { summary } = await syncAccountLive({
+        credits: [credit],
+        currentQuantities: { VTI: 10, VXUS: 1, VEA: 1, VWO: 1 },
+        dividendsPerShare: [
+          { date: new Date('2023-11-06T00:00:00Z'), dividendPerShare: 0.85 }
+        ],
+        firstActivityDates: { VTI: new Date('2023-01-03T00:00:00Z') },
+        holdings: [
+          { shares: '9', symbol: 'VTI' },
+          { market_value: '1', shares: '1', symbol: 'VXUS' },
+          { market_value: '1', shares: '1', symbol: 'VEA' },
+          { market_value: '1', shares: '1', symbol: 'VWO' }
+        ]
+      });
+
+      expect(summary.sellsWithoutPrice).toBe(1);
+      expect(summary.dividends).toBe(0);
+    });
+
     describe('of a symbol sold in full', () => {
       /** Holds 10 VTI from January and sells them on the given day */
       const vtiSoldOn = (date: string) => {
@@ -721,7 +741,7 @@ describe('SimplefinSyncService', () => {
       const holdings = [{ market_value: '1', shares: '1', symbol: 'VXUS' }];
 
       it('books a dividend paid after the sale by the shares held on the ex-date', async () => {
-        const { activities, summary } = await syncAccountLive({
+        const { activities, prismaService, summary } = await syncAccountLive({
           firstActivityDates,
           holdings,
           credits: [credit],
@@ -731,6 +751,16 @@ describe('SimplefinSyncService', () => {
           positionActivities: vtiSoldOn('2023-11-08')
         });
 
+        // Its name still gives the symbol to the payment
+        expect(
+          prismaService.patSimplefinSecurityName.findMany
+        ).toHaveBeenCalledWith(
+          expect.objectContaining({
+            where: expect.objectContaining({
+              symbol: { in: expect.arrayContaining(['VTI']) }
+            })
+          })
+        );
         expect(summary.sells).toBe(0);
         expect(summary.dividends).toBe(1);
         expect(activities).toEqual([
@@ -757,9 +787,26 @@ describe('SimplefinSyncService', () => {
         expect(activities).toEqual([]);
       });
     });
+
+    it('looks up the name of a symbol which Ghostfolio holds and the holdings do not list', async () => {
+      const { prismaService } = await syncAccountLive({
+        currentQuantities: { VTI: 10, VXUS: 1 },
+        holdings: [{ market_value: '1', shares: '1', symbol: 'VXUS' }]
+      });
+
+      expect(
+        prismaService.patSimplefinSecurityName.findMany
+      ).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: expect.objectContaining({
+            symbol: { in: expect.arrayContaining(['VTI']) }
+          })
+        })
+      );
+    });
   });
 
-  describe('getKnownSecurityNames', () => {
+  describe('rememberSecurityNames', () => {
     const vxus = {
       description: 'Vanguard Total International Stock ETF',
       market_value: '1',
@@ -767,33 +814,11 @@ describe('SimplefinSyncService', () => {
       symbol: 'VXUS'
     };
 
-    /** Names of earlier syncs, filtered like the database would */
-    const withRememberedNames = (
-      rows: { lastHeldAt: Date; name: string; symbol: string }[]
-    ) => {
+    it('remembers the name of every holding', async () => {
       const { prismaService, service } = createService();
 
-      prismaService.patSimplefinSecurityName.findMany.mockImplementation(
-        ({ where }) => {
-          return Promise.resolve(
-            rows.filter(({ lastHeldAt, symbol }) => {
-              return (
-                lastHeldAt >= where.lastHeldAt.gte &&
-                !where.symbol.notIn.includes(symbol)
-              );
-            })
-          );
-        }
-      );
-
-      return { prismaService, service };
-    };
-
-    it('remembers the name of every holding with the date of the balance', async () => {
-      const { prismaService, service } = withRememberedNames([]);
-
-      await (service as any).getKnownSecurityNames({
-        balanceDate,
+      await (service as any).rememberSecurityNames({
+        formerSymbols: [],
         simplefinAccount: { ...schwabAccount('1'), holdings: [vxus] }
       });
 
@@ -802,7 +827,6 @@ describe('SimplefinSyncService', () => {
       ).toHaveBeenCalledWith(
         expect.objectContaining({
           create: {
-            lastHeldAt: balanceDate,
             name: 'VANGUARD TOTAL INTERNATIONAL STOCK ETF',
             simplefinAccountId: '1',
             symbol: 'VXUS'
@@ -811,48 +835,31 @@ describe('SimplefinSyncService', () => {
       );
     });
 
-    it('gives a payment of a security sold in full within 45 days its symbol', async () => {
-      const { service } = withRememberedNames([
-        {
-          lastHeldAt: new Date('2023-10-01T00:00:00Z'),
-          name: 'VANGUARD TOTAL STOCK MARKET ETF',
-          symbol: 'VTI'
-        }
+    it('gives a payment of a former holding its symbol', async () => {
+      const { prismaService, service } = createService();
+
+      prismaService.patSimplefinSecurityName.findMany.mockResolvedValue([
+        { name: 'VANGUARD TOTAL STOCK MARKET ETF', symbol: 'VTI' }
       ]);
 
-      const securityNames = await (service as any).getKnownSecurityNames({
-        balanceDate,
+      const securityNames = await (service as any).rememberSecurityNames({
+        formerSymbols: ['VTI', 'VXUS'],
         simplefinAccount: { ...schwabAccount('1'), holdings: [vxus] }
       });
 
+      expect(
+        prismaService.patSimplefinSecurityName.findMany
+      ).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: { simplefinAccountId: '1', symbol: { in: ['VTI'] } }
+        })
+      );
       expect(
         classifyTransaction(
           { amount: '8.50', payee: 'VANGUARD TOTAL STOCK MARKET ETF' },
           securityNames
         )
       ).toEqual({ symbol: 'VTI', type: 'SECURITY_CREDIT' });
-    });
-
-    it('forgets the name of a security sold more than 45 days ago', async () => {
-      const { service } = withRememberedNames([
-        {
-          lastHeldAt: new Date('2023-09-29T00:00:00Z'),
-          name: 'VANGUARD TOTAL STOCK MARKET ETF',
-          symbol: 'VTI'
-        }
-      ]);
-
-      const securityNames = await (service as any).getKnownSecurityNames({
-        balanceDate,
-        simplefinAccount: { ...schwabAccount('1'), holdings: [vxus] }
-      });
-
-      expect(
-        classifyTransaction(
-          { amount: '8.50', payee: 'VANGUARD TOTAL STOCK MARKET ETF' },
-          securityNames
-        ).symbol
-      ).toBeUndefined();
     });
   });
 

@@ -86,6 +86,7 @@ import {
   isFullSale,
   isSuspiciousLiquidation,
   maskDigits,
+  mergeSecurityNames,
   parseNumber,
   QUANTITY_TOLERANCE
 } from './simplefin.helper';
@@ -533,9 +534,27 @@ export class SimplefinSyncService implements OnApplicationBootstrap {
 
     const cashBalance = getCashBalance(simplefinAccount);
 
-    const securityNames = await this.getKnownSecurityNames({
-      balanceDate,
-      simplefinAccount
+    const positionActivities = accountId
+      ? await this.getPositionActivities({ accountId, userId: user.id })
+      : [];
+
+    const currentQuantities = getQuantities(positionActivities);
+
+    const recentlySoldSymbols = getRecentlySoldSymbols({
+      activities: positionActivities,
+      date: balanceDate
+    });
+
+    // A security which Ghostfolio still holds or sold recently may have left
+    // the holdings: its name still gives the symbol to e.g. its last dividend
+    const securityNames = await this.rememberSecurityNames({
+      simplefinAccount,
+      formerSymbols: [
+        ...Object.keys(currentQuantities).filter((symbol) => {
+          return currentQuantities[symbol] > QUANTITY_TOLERANCE;
+        }),
+        ...recentlySoldSymbols
+      ]
     });
 
     const { transactionsByType, transactionsNew } =
@@ -556,12 +575,6 @@ export class SimplefinSyncService implements OnApplicationBootstrap {
       cashBalanceKnown: cashBalance !== undefined,
       holdingsProvided: Array.isArray(simplefinAccount.holdings)
     };
-
-    const positionActivities = accountId
-      ? await this.getPositionActivities({ accountId, userId: user.id })
-      : [];
-
-    const currentQuantities = getQuantities(positionActivities);
 
     let adjustments: HoldingAdjustment[] = [];
     let isAccountHeldBack = false;
@@ -782,10 +795,7 @@ export class SimplefinSyncService implements OnApplicationBootstrap {
         .map(({ symbol }) => {
           return symbol;
         }),
-      ...getRecentlySoldSymbols({
-        activities: positionActivities,
-        date: balanceDate
-      })
+      ...recentlySoldSymbols
     ]);
 
     const dividends = await this.prismaService.patSimplefinTransaction.findMany(
@@ -836,7 +846,18 @@ export class SimplefinSyncService implements OnApplicationBootstrap {
 
     // Schwab names only the security: a credit is a dividend if the market
     // data has one which explains the amount for the shares held on its
-    // ex-date, also when this run sells them
+    // ex-date, also when this run sells them. A credit of a sale which this
+    // run holds back waits with it, as the next run may match it as the trade.
+    const heldBackSales = new Set(
+      adjustments
+        .filter(({ symbol, type }) => {
+          return type === 'SELL' && heldBackSymbols.has(symbol);
+        })
+        .map(({ symbol }) => {
+          return symbol;
+        })
+    );
+
     const credits = (
       await this.prismaService.patSimplefinTransaction.findMany({
         orderBy: { postedAt: 'asc' },
@@ -848,8 +869,8 @@ export class SimplefinSyncService implements OnApplicationBootstrap {
           type: 'SECURITY_CREDIT'
         }
       })
-    ).filter(({ id }) => {
-      return !tradeTransactionIds.has(id);
+    ).filter(({ id, symbol }) => {
+      return !tradeTransactionIds.has(id) && !heldBackSales.has(symbol);
     });
 
     const firstActivityDates =
@@ -1060,34 +1081,31 @@ export class SimplefinSyncService implements OnApplicationBootstrap {
   }
 
   /**
-   * The names of the securities which the account holds, and of those which
-   * it held in the last DIVIDEND_PAYMENT_DELAY_IN_DAYS days: a dividend paid
-   * after a full sale names a security which the holdings no longer list.
-   * Remembers the names of the holdings for the next syncs.
+   * Remembers the names of the securities which the account holds, and gives
+   * them together with the remembered names of the former symbols, e.g. of a
+   * security sold in full, whose last dividend names a security which the
+   * holdings no longer list
    */
-  private async getKnownSecurityNames({
-    balanceDate,
+  private async rememberSecurityNames({
+    formerSymbols,
     simplefinAccount
   }: {
-    balanceDate: Date;
+    formerSymbols: string[];
     simplefinAccount: SimplefinAccount;
   }): Promise<SecurityName[]> {
     const heldNames = getSecurityNames(simplefinAccount.holdings);
 
     // One row per symbol, even if several lots list it
-    for (const [symbol, name] of new Map(
+    const namesBySymbol = new Map(
       heldNames.map(({ name, symbol }) => {
         return [symbol, name];
       })
-    )) {
+    );
+
+    for (const [symbol, name] of namesBySymbol) {
       await this.prismaService.patSimplefinSecurityName.upsert({
-        create: {
-          name,
-          symbol,
-          lastHeldAt: balanceDate,
-          simplefinAccountId: simplefinAccount.id
-        },
-        update: { name, lastHeldAt: balanceDate },
+        create: { name, symbol, simplefinAccountId: simplefinAccount.id },
+        update: { name },
         where: {
           simplefinAccountId_symbol: {
             symbol,
@@ -1097,23 +1115,24 @@ export class SimplefinSyncService implements OnApplicationBootstrap {
       });
     }
 
+    const missingSymbols = [...new Set(formerSymbols)].filter((symbol) => {
+      return !namesBySymbol.has(symbol);
+    });
+
+    if (missingSymbols.length === 0) {
+      return heldNames;
+    }
+
     const formerNames =
       await this.prismaService.patSimplefinSecurityName.findMany({
         select: { name: true, symbol: true },
         where: {
-          lastHeldAt: {
-            gte: subDays(balanceDate, DIVIDEND_PAYMENT_DELAY_IN_DAYS)
-          },
           simplefinAccountId: simplefinAccount.id,
-          symbol: {
-            notIn: heldNames.map(({ symbol }) => {
-              return symbol;
-            })
-          }
+          symbol: { in: missingSymbols }
         }
       });
 
-    return [...heldNames, ...formerNames];
+    return mergeSecurityNames({ formerNames, heldNames });
   }
 
   private async getOrCreatePlatformId({
@@ -1372,8 +1391,8 @@ export class SimplefinSyncService implements OnApplicationBootstrap {
   }
 
   /**
-   * Gives a symbol to the staged transactions which name a security that the
-   * account holds by now, e.g. those staged before the holdings were known
+   * Gives a symbol to the staged transactions which name a known security,
+   * e.g. those staged before the holdings were known
    */
   private async reclassifyStagedTransactions({
     securityNames,
