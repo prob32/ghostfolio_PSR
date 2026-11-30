@@ -458,6 +458,202 @@ describe('guardrail edge cases', () => {
   });
 });
 
+describe('non-US share of holdings without countries', () => {
+  const guardrails: PatFactorModelPayload['guardrails'] = [
+    {
+      comparison: 'AT_LEAST',
+      id: 'non-us',
+      label: 'Non-US',
+      metric: 'NON_US_SHARE',
+      source: 'framework',
+      target: 0.1
+    }
+  ];
+  const scores = [
+    score('AAA', {}),
+    // e.g. an ETF which Yahoo gives no countries of
+    score('UTIL', {}, { region: 'US' }),
+    score('INTL', {}, { region: 'DEVELOPED_EX_US' }),
+    score('EMRG', {}, { region: 'EMERGING' })
+  ];
+  const fund = (
+    symbol: string,
+    value: number,
+    extra: Partial<PatFactorPosition> = {}
+  ) => {
+    return position(symbol, 'OWN', value, {
+      assetSubClass: 'ETF',
+      countries: [],
+      ...extra
+    });
+  };
+
+  it('reads a fund without countries by the market of its score', () => {
+    const view = buildFactorView({
+      computedAt: NOW,
+      ironGateConfigured: true,
+      model: model({ guardrails, scores }),
+      positions: [
+        position('AAA', 'IRON_GATE', 600),
+        fund('UTIL', 200),
+        fund('INTL', 150),
+        fund('EMRG', 50)
+      ]
+    });
+
+    // Left out of the denominator, the funds would leave 0% of 600
+    expect(view.guardrails[0].value).toBeCloseTo(0.2);
+    expect(view.guardrails[0].coverage).toBeCloseTo(1);
+    expect(view.notices).toContain(
+      'No countries for UTIL, INTL, EMRG (40.0% of invested money); the non-US share counts each by the market of its factor score.'
+    );
+  });
+
+  it('prefers the countries of a holding to the market of its score', () => {
+    const view = buildFactorView({
+      computedAt: NOW,
+      ironGateConfigured: true,
+      model: model({ guardrails, scores }),
+      positions: [
+        position('AAA', 'IRON_GATE', 500),
+        fund('INTL', 500, {
+          countries: [
+            { code: 'JP', weight: 0.5 },
+            { code: 'US', weight: 0.5 }
+          ]
+        })
+      ]
+    });
+
+    expect(view.guardrails[0].value).toBeCloseTo(0.25);
+    expect(view.notices.join(' ')).not.toContain('No countries');
+  });
+
+  it('leaves out and names a holding with neither countries nor a score', () => {
+    const view = buildFactorView({
+      computedAt: NOW,
+      ironGateConfigured: true,
+      model: model({ guardrails, scores }),
+      positions: [
+        position('AAA', 'IRON_GATE', 600),
+        fund('INTL', 200),
+        fund('NEW', 200)
+      ]
+    });
+
+    expect(view.guardrails[0].value).toBeCloseTo(0.25);
+    expect(view.guardrails[0].coverage).toBeCloseTo(0.8);
+    expect(view.notices).toContain(
+      'No countries and no factor score for NEW (20.0% of invested money); the non-US share leaves them out.'
+    );
+  });
+
+  it('names only the holdings which a scoped guardrail reads', () => {
+    const view = buildFactorView({
+      computedAt: NOW,
+      ironGateConfigured: true,
+      model: model({
+        guardrails: [{ ...guardrails[0], scope: 'OWN' }],
+        scores
+      }),
+      positions: [
+        position('AAA', 'IRON_GATE', 600, { countries: [] }),
+        fund('INTL', 400)
+      ]
+    });
+
+    expect(view.guardrails[0].value).toBeCloseTo(1);
+    expect(view.notices).toContain(
+      'No countries for INTL (40.0% of invested money); the non-US share counts each by the market of its factor score.'
+    );
+    expect(view.notices.join(' ')).not.toContain('AAA');
+  });
+
+  it('names the holdings without sectors, which a sector guardrail leaves out', () => {
+    const view = buildFactorView({
+      computedAt: NOW,
+      ironGateConfigured: true,
+      model: model({
+        benchmark: {
+          label: 'S&P 500',
+          sectors: [{ name: 'Technology', weight: 0.3 }]
+        },
+        guardrails: [
+          {
+            comparison: 'AT_MOST',
+            id: 'sector',
+            label: 'No sector over 2x',
+            metric: 'SECTOR_VS_BENCHMARK',
+            source: 'framework',
+            target: 2
+          }
+        ],
+        scores
+      }),
+      positions: [
+        position('AAA', 'IRON_GATE', 750),
+        fund('INTL', 250, { sectors: [] })
+      ]
+    });
+
+    expect(view.guardrails[0].coverage).toBeCloseTo(0.75);
+    expect(view.notices).toContain(
+      'No sectors for INTL (25.0% of invested money); the sector guardrails leave them out.'
+    );
+  });
+
+  it('keeps the share of a ticket which swaps funds for funds without countries', () => {
+    // Sells the funds which have countries and buys ones which do not
+    const before = [
+      position('AAA', 'IRON_GATE', 900),
+      fund('OLD1', 60, { countries: [{ code: 'TW', weight: 1 }] }),
+      fund('OLD2', 40, {
+        countries: [
+          { code: 'US', weight: 0.5 },
+          { code: 'GB', weight: 0.5 }
+        ]
+      })
+    ];
+    const { positions: after } = applyValueChanges({
+      cashByAccount: new Map([['individual', 0]]),
+      changes: [
+        { ...change('OLD1', -60) },
+        { ...change('OLD2', -40) },
+        { ...change('EMRG', 60), profile: { assetSubClass: 'ETF' } },
+        { ...change('INTL', 20), profile: { assetSubClass: 'ETF' } },
+        { ...change('UTIL', 20), profile: { assetSubClass: 'ETF' } }
+      ],
+      positions: before
+    });
+    const nonUs = (positions: PatFactorPosition[]) => {
+      return buildFactorView({
+        positions,
+        computedAt: NOW,
+        ironGateConfigured: true,
+        model: model({
+          guardrails,
+          scores: [...scores, score('OLD1', {}), score('OLD2', {})]
+        })
+      }).guardrails[0];
+    };
+
+    expect(nonUs(before).value).toBeCloseTo(0.08);
+    // It read 0% before the fallback, as only the US stock had countries
+    expect(nonUs(after).value).toBeCloseTo(0.08);
+    expect(nonUs(after).coverage).toBeCloseTo(1);
+  });
+
+  function change(symbol: string, value: number) {
+    return {
+      symbol,
+      value,
+      accountId: 'individual',
+      block: 'OWN' as const,
+      dataSource: DataSource.YAHOO
+    };
+  }
+});
+
 describe('getLegValueChange', () => {
   const held = { quantity: 10, value: 1000 };
 

@@ -253,6 +253,10 @@ export function buildFactorView({
       );
     }
 
+    notices.push(
+      ...getBreakdownNotices({ invested, investedValue, payload, scores })
+    );
+
     const unmatchedSectors = getUnmatchedSectors({ invested, payload });
 
     if (unmatchedSectors.length > 0) {
@@ -553,32 +557,170 @@ function getBlockMembers(
 }
 
 /**
- * Share of the money in the items of a breakdown (countries or sectors)
- * which match, over the positions which have a breakdown
+ * Share of the money which matches, over the positions whose share is
+ * known; covered is the value of those positions
  */
-function getBreakdownShare<T extends { weight: number }>({
-  breakdown,
-  isMatch,
-  positions
+function getCoveredShare({
+  positions,
+  shareOf
 }: {
-  breakdown: (position: PatFactorPosition) => T[];
-  isMatch: (item: T) => boolean;
   positions: PatFactorPosition[];
+  /** Share of a position which matches, or null if it is unknown */
+  shareOf: (position: PatFactorPosition) => number | null;
 }) {
   let covered = 0;
   let matched = 0;
 
   for (const position of positions) {
-    const items = breakdown(position);
-    const total = sumWeights(items);
+    const share = shareOf(position);
 
-    if (total > 0) {
+    if (share !== null) {
       covered += position.value;
-      matched += (position.value * sumWeights(items.filter(isMatch))) / total;
+      matched += position.value * share;
     }
   }
 
   return { covered, share: covered > 0 ? matched / covered : null };
+}
+
+/** Share of the items of a breakdown which match, or null without items */
+function getItemShare<T extends { weight: number }>(
+  items: T[],
+  isMatch: (item: T) => boolean
+) {
+  return hasBreakdown(items)
+    ? sumWeights(items.filter(isMatch)) / sumWeights(items)
+    : null;
+}
+
+/**
+ * Share of a holding outside the US, by its countries or, without them
+ * (e.g. an ETF which Yahoo gives no countries of), by the market of its
+ * factor score: US is inside, developed ex US and emerging are outside;
+ * null if neither is known
+ */
+function getNonUsShare(
+  position: PatFactorPosition,
+  scores: Map<string, PatFactorScore>
+) {
+  const share = getItemShare(position.countries, ({ code }) => {
+    return code?.toUpperCase() !== 'US';
+  });
+
+  if (share !== null) {
+    return share;
+  }
+
+  const region = scores.get(getAssetProfileIdentifier(position))?.region;
+
+  return region ? (region === 'US' ? 0 : 1) : null;
+}
+
+/**
+ * Names the holdings which a guardrail reads without the breakdown it
+ * needs: those without countries, read by the market of their score or
+ * left out of the share outside the US, and those without sectors, left
+ * out of the sector guardrails
+ */
+function getBreakdownNotices({
+  invested,
+  investedValue,
+  payload,
+  scores
+}: {
+  invested: PatFactorPosition[];
+  investedValue: number;
+  payload: PatFactorModelPayload;
+  scores: Map<string, PatFactorScore>;
+}) {
+  const notices: string[] = [];
+  const shareOfInvested = (positions: PatFactorPosition[]) => {
+    return formatShare(sumValues(positions) / investedValue);
+  };
+
+  const withoutCountries = getReadBy({
+    invested,
+    payload,
+    metric: 'NON_US_SHARE'
+  }).filter(({ countries }) => {
+    return !hasBreakdown(countries);
+  });
+  const byRegion = withoutCountries.filter((position) => {
+    return scores.has(getAssetProfileIdentifier(position));
+  });
+  const unknown = withoutCountries.filter((position) => {
+    return !scores.has(getAssetProfileIdentifier(position));
+  });
+
+  if (byRegion.length > 0) {
+    notices.push(
+      `No countries for ${formatSymbols(byRegion)} (${shareOfInvested(
+        byRegion
+      )} of invested money); the non-US share counts each by the market of its factor score.`
+    );
+  }
+
+  if (unknown.length > 0) {
+    notices.push(
+      `No countries and no factor score for ${formatSymbols(unknown)} (${shareOfInvested(
+        unknown
+      )} of invested money); the non-US share leaves them out.`
+    );
+  }
+
+  const withoutSectors = getReadBy({
+    invested,
+    payload,
+    metric: 'SECTOR_VS_BENCHMARK'
+  }).filter(({ sectors }) => {
+    return !hasBreakdown(sectors);
+  });
+
+  if (withoutSectors.length > 0) {
+    notices.push(
+      `No sectors for ${formatSymbols(withoutSectors)} (${shareOfInvested(
+        withoutSectors
+      )} of invested money); the sector guardrails leave them out.`
+    );
+  }
+
+  return notices;
+}
+
+/** The holdings which some guardrail of the metric reads, by its scope */
+function getReadBy({
+  invested,
+  metric,
+  payload
+}: {
+  invested: PatFactorPosition[];
+  metric: PatGuardrail['metric'];
+  payload: PatFactorModelPayload;
+}) {
+  const scopes = new Set(
+    (payload.guardrails ?? [])
+      .filter((guardrail) => {
+        return guardrail.metric === metric;
+      })
+      .map(({ scope }) => {
+        return scope ?? 'TOTAL';
+      })
+  );
+
+  if (scopes.size === 0) {
+    return [];
+  }
+
+  return scopes.has('TOTAL')
+    ? invested
+    : invested.filter(({ block }) => {
+        return scopes.has(block);
+      });
+}
+
+/** A breakdown (countries or sectors) with some weight to share out */
+function hasBreakdown(items: { weight: number }[]) {
+  return sumWeights(items) > 0;
 }
 
 function getGuardrailView({
@@ -647,14 +789,11 @@ function getGuardrailView({
       break;
     }
     case 'NON_US_SHARE': {
-      const { covered, share } = getBreakdownShare({
-        breakdown: ({ countries }) => {
-          return countries;
-        },
-        isMatch: ({ code }) => {
-          return code?.toUpperCase() !== 'US';
-        },
-        positions: members
+      const { covered, share } = getCoveredShare({
+        positions: members,
+        shareOf: (position) => {
+          return getNonUsShare(position, scores);
+        }
       });
 
       view.coverage = covered / value;
@@ -662,9 +801,6 @@ function getGuardrailView({
       break;
     }
     case 'SECTOR_VS_BENCHMARK': {
-      const sectorsOf = ({ sectors }: PatFactorPosition) => {
-        return sectors;
-      };
       // Without a sector, a limit reads the sector furthest above its
       // benchmark weight and a goal the one furthest below
       const order = guardrail.comparison === 'AT_MOST' ? -1 : 1;
@@ -673,12 +809,13 @@ function getGuardrailView({
           return !guardrail.sector || isSameSector(name, guardrail.sector);
         })
         .flatMap(({ name, weight }) => {
-          const { share } = getBreakdownShare({
-            breakdown: sectorsOf,
-            isMatch: (sector) => {
-              return isSameSector(sector.name, name);
-            },
-            positions: members
+          const { share } = getCoveredShare({
+            positions: members,
+            shareOf: ({ sectors }) => {
+              return getItemShare(sectors, (sector) => {
+                return isSameSector(sector.name, name);
+              });
+            }
           });
 
           return share === null
@@ -690,12 +827,13 @@ function getGuardrailView({
         });
 
       view.coverage =
-        getBreakdownShare({
-          breakdown: sectorsOf,
-          isMatch: () => {
-            return true;
-          },
-          positions: members
+        getCoveredShare({
+          positions: members,
+          shareOf: ({ sectors }) => {
+            return getItemShare(sectors, () => {
+              return true;
+            });
+          }
         }).covered / value;
 
       if (reading) {

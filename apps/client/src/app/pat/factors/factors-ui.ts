@@ -170,13 +170,35 @@ export interface PatImpactRow {
   before: string;
   change: string;
   /**
+   * For a guardrail whose data covers under COVERAGE_SHOWN_BELOW of the
+   * money it measures on either side: e.g. "covers 60%", else null
+   */
+  coverageAfter: string | null;
+  coverageBefore: string | null;
+  /**
    * For a guardrail: 1 better (down for a limit, up for a goal), -1 worse,
-   * 0 no change; null for a measure without a goal
+   * 0 no change; null for a measure without a goal, or when withheld
    */
   direction: -1 | 0 | 1 | null;
   id: string;
   label: string;
+  /**
+   * The data of a guardrail covers shares of the money before and after
+   * which differ by more than COVERAGE_SHIFT_MAXIMUM, so the two readings
+   * measure different money: the change is not shown, nor called better
+   * or worse
+   */
+  withheld: boolean;
 }
+
+/**
+ * Largest change of a guardrail's coverage between before and after which
+ * still compares like with like, e.g. 0.01 is a point of the money
+ */
+const COVERAGE_SHIFT_MAXIMUM = 0.01;
+
+/** Coverage below this shows, as the main view rounds it to 100% above */
+const COVERAGE_SHOWN_BELOW = 0.995;
 
 interface ChangeFormat {
   digits: number;
@@ -557,9 +579,33 @@ export function getRiskLegend(view: PatFactorView): PatLegendItem[] {
   ];
 }
 
-/** The notices of a ticket's legs, then those of the after view */
+/**
+ * The notices of a ticket's legs, then those of the after view, then one
+ * for each guardrail whose change the table withholds as its coverage moves
+ */
 export function getImpactNotices(impact: PatTicketImpact) {
-  return [...new Set([...impact.notices, ...impact.after.notices])];
+  const withheld = impact.before.guardrails.flatMap((guardrail) => {
+    const shift = getCoverageShift(
+      guardrail,
+      findGuardrail(impact.after, guardrail.id)
+    );
+
+    return shift?.withheld
+      ? [
+          `${guardrail.label}: its data covers ${formatShare(
+            shift.before,
+            0
+          )} of the money it measures now and ${formatShare(
+            shift.after,
+            0
+          )} after, so the table shows no change and does not call it better or worse.`
+        ]
+      : [];
+  });
+
+  return [
+    ...new Set([...impact.notices, ...impact.after.notices, ...withheld])
+  ];
 }
 
 /** The headline numbers above the charts */
@@ -697,7 +743,7 @@ export function getGuardrailRows(view: PatFactorView): PatGuardrailRow[] {
                 : ''
             }`,
       coverageText:
-        guardrail.coverage !== null && guardrail.coverage < 0.995
+        guardrail.coverage !== null && guardrail.coverage < COVERAGE_SHOWN_BELOW
           ? `covers ${formatShare(guardrail.coverage, 0)} of the money`
           : null,
       detail: GUARDRAIL_FORMATS[guardrail.metric].detail?.(guardrail) ?? null,
@@ -730,9 +776,7 @@ export function getImpactRows(impact: PatTicketImpact): PatImpactRow[] {
   const rows: PatImpactRow[] = [];
 
   for (const guardrail of impact.before.guardrails) {
-    const after = impact.after.guardrails.find(({ id }) => {
-      return id === guardrail.id;
-    });
+    const after = findGuardrail(impact.after, guardrail.id);
     const valueAfter = after?.value ?? null;
     const delta =
       guardrail.value === null || valueAfter === null
@@ -748,15 +792,28 @@ export function getImpactRows(impact: PatTicketImpact): PatImpactRow[] {
       return name ? `${text} (${name})` : text;
     };
 
+    const shift = getCoverageShift(guardrail, after);
+    const shown =
+      shift && Math.min(shift.before, shift.after) < COVERAGE_SHOWN_BELOW;
+    const withheld = shift?.withheld ?? false;
+
     rows.push({
+      withheld,
       after: named(formatGuardrailValue(guardrail, valueAfter), after),
       before: named(
         formatGuardrailValue(guardrail, guardrail.value),
         guardrail
       ),
-      change: formatChange(delta, GUARDRAIL_FORMATS[guardrail.metric].change),
-      direction:
-        delta === null || Math.abs(delta) < 1e-9
+      // The two readings of a withheld change measure different money
+      change: formatChange(
+        withheld ? null : delta,
+        GUARDRAIL_FORMATS[guardrail.metric].change
+      ),
+      coverageAfter: shown ? `covers ${formatShare(shift.after, 0)}` : null,
+      coverageBefore: shown ? `covers ${formatShare(shift.before, 0)}` : null,
+      direction: withheld
+        ? null
+        : delta === null || Math.abs(delta) < 1e-9
           ? 0
           : delta > 0 === (guardrail.comparison === 'AT_LEAST')
             ? 1
@@ -785,11 +842,14 @@ export function getImpactRows(impact: PatTicketImpact): PatImpactRow[] {
             : valueAfter - valueBefore,
           LOADING_CHANGE
         ),
+        coverageAfter: null,
+        coverageBefore: null,
         direction: null,
         id: `${block}-${factor}`,
         label: `${FACTOR_LABELS[factor].name}${
           factor === 'mkt' ? '' : ' lean'
-        }, ${BLOCK_LABELS[block].toLowerCase()}`
+        }, ${BLOCK_LABELS[block].toLowerCase()}`,
+        withheld: false
       });
     }
 
@@ -804,14 +864,51 @@ export function getImpactRows(impact: PatTicketImpact): PatImpactRow[] {
             : null,
           SHARE_CHANGE
         ),
+        coverageAfter: null,
+        coverageBefore: null,
         direction: null,
         id: `${block}-share`,
-        label: `${BLOCK_LABELS[block]}, share of invested money`
+        label: `${BLOCK_LABELS[block]}, share of invested money`,
+        withheld: false
       });
     }
   }
 
   return rows;
+}
+
+function findGuardrail(view: PatFactorView, id: string) {
+  return view.guardrails.find((guardrail) => {
+    return guardrail.id === id;
+  });
+}
+
+/**
+ * The coverage of a guardrail before and after a ticket, and whether it
+ * moves too far to compare the two readings; undefined when a side has no
+ * coverage, e.g. the fees of a part without funds
+ */
+function getCoverageShift(
+  guardrailBefore: PatGuardrailView,
+  guardrailAfter: PatGuardrailView | undefined
+) {
+  const after = guardrailAfter?.coverage;
+  const before = guardrailBefore.coverage;
+
+  if (
+    before === null ||
+    before === undefined ||
+    after === null ||
+    after === undefined
+  ) {
+    return undefined;
+  }
+
+  return {
+    after,
+    before,
+    withheld: Math.abs(after - before) > COVERAGE_SHIFT_MAXIMUM
+  };
 }
 
 export function formatGuardrailValue(
