@@ -68,6 +68,22 @@ const TYPED_SHARES = new Intl.NumberFormat('en-US', {
   useGrouping: false
 });
 
+/**
+ * Decimals of a whole position. Ghostfolio books Schwab's share counts to 4
+ * decimals, so rounding to 6 drops only the error of floating point (e.g.
+ * 0.7 + 0.1 = 0.7999999999999999) and keeps every decimal which Schwab reports.
+ */
+const HELD_SHARES_DECIMALS = 6;
+
+const TYPED_HELD_SHARES = new Intl.NumberFormat('en-US', {
+  maximumFractionDigits: HELD_SHARES_DECIMALS,
+  useGrouping: false
+});
+
+/** How to sell a whole position, so that no fraction of a share stays behind */
+const SELL_ALL_AT_SCHWAB =
+  'At Schwab, choose to sell all shares if the order ticket offers that choice. Otherwise type the full count.';
+
 /** Rounds down, never up, so that a sale never asks for more than is held */
 function roundDown(value: number, decimals: number) {
   const factor = 10 ** decimals;
@@ -91,6 +107,9 @@ export function getOrderSteps({
   quotes: Map<string, PatQuote>;
 }): PatOrderStep[] {
   const shares = new Intl.NumberFormat(locale, { maximumFractionDigits: 3 });
+  const heldShares = new Intl.NumberFormat(locale, {
+    maximumFractionDigits: HELD_SHARES_DECIMALS
+  });
   const percent = new Intl.NumberFormat(locale, {
     maximumFractionDigits: 2,
     style: 'percent'
@@ -132,10 +151,12 @@ export function getOrderSteps({
     switch (leg.sizing.type) {
       case 'ALL':
         if (unknownHolding) {
-          detail = `Sell all shares. ${unknownHolding}`;
+          detail = `Sell all shares. ${unknownHolding} ${SELL_ALL_AT_SCHWAB}`;
         } else if (heldCount > 0) {
-          quantity = TYPED_SHARES.format(roundDown(heldCount, 3));
-          detail = `All ${shares.format(roundDown(heldCount, 3))} shares which Ghostfolio shows in this account. Check the position at Schwab and sell all of it.`;
+          // The full count, never truncated: a count cut to 3 decimals would
+          // leave a stub of up to 0.0009 shares and keep the position open
+          quantity = TYPED_HELD_SHARES.format(heldCount);
+          detail = `All ${heldShares.format(heldCount)} shares which Ghostfolio shows in this account. Check that Schwab shows the same count. ${SELL_ALL_AT_SCHWAB}`;
         } else {
           detail =
             'Ghostfolio shows no shares in this account. Check the position at Schwab before you sell.';

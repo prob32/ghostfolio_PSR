@@ -51,8 +51,8 @@ function getSteps(
 }
 
 describe('getOrderSteps', () => {
-  // Rounding up would ask Schwab to sell more than the account holds
-  it('sells all shares, rounded down to 3 decimals', () => {
+  // Schwab's share counts have 4 decimals; cutting one off would leave a stub
+  it('sells all shares to the last decimal which the account holds', () => {
     const [step] = getSteps([SELL_ALL], {
       positions: [
         [getPositionKey(SELL_ALL), { marketPrice: 30, quantity: 12.3456 }]
@@ -64,10 +64,24 @@ describe('getOrderSteps', () => {
       action: 'Sell',
       limitPrice: null,
       orderType: 'Market',
-      quantity: '12.345',
+      quantity: '12.3456',
       symbol: 'DFAC',
       timing: 'Day only'
     });
+    expect(step.detail).toContain('All 12.3456 shares');
+    expect(step.detail).toContain('choose to sell all shares');
+  });
+
+  it('drops only the error of floating point from all shares', () => {
+    const quantities = [0.7 + 0.1, 0.1 + 0.2, 1.0001 + 2.0002, 500];
+
+    expect(
+      quantities.map((quantity) => {
+        return getSteps([SELL_ALL], {
+          positions: [[getPositionKey(SELL_ALL), { quantity }]]
+        })[0].quantity;
+      })
+    ).toEqual(['0.8', '0.3', '3.0003', '500']);
   });
 
   it('formats what to type for a US broker in any locale', () => {
@@ -91,6 +105,7 @@ describe('getOrderSteps', () => {
     );
 
     expect(sale.quantity).toBe('1234.5');
+    expect(sale.detail).toContain('All 1.234,5 shares');
     expect(purchase.limitPrice).toBe('1234.50');
   });
 
@@ -111,6 +126,7 @@ describe('getOrderSteps', () => {
 
     expect(unreadable).toMatchObject({ quantity: null });
     expect(unreadable.detail).toContain('could not load the holdings');
+    expect(unreadable.detail).toContain('choose to sell all shares');
     expect(withheld).toMatchObject({ quantity: null });
     expect(withheld.detail).toContain('did not give the share count');
   });
