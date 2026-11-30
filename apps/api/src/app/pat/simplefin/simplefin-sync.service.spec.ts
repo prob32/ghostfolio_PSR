@@ -9,6 +9,7 @@ import {
 import { REQUEST } from '@nestjs/core';
 
 import { SimplefinSyncService } from './simplefin-sync.service';
+import { classifyTransaction } from './simplefin.helper';
 
 /**
  * Walks the constructor dependencies of a class like Nest does and gives the
@@ -67,6 +68,10 @@ function createService({
   };
 
   const prismaService = {
+    patSimplefinSecurityName: {
+      findMany: jest.fn().mockResolvedValue([]),
+      upsert: jest.fn().mockResolvedValue({})
+    },
     patSimplefinTransaction: {
       findMany: jest.fn().mockResolvedValue([]),
       updateMany: jest.fn().mockResolvedValue({ count: 0 })
@@ -125,27 +130,41 @@ function createService({
 /** Runs syncAccount for a live run against the given Ghostfolio positions */
 async function syncAccountLive({
   credits = [],
-  currentQuantities,
+  currentQuantities = {},
   dividendsPerShare = [],
   firstActivityDates = {},
   holdings,
   marketPrice,
+  positionActivities,
   tickets = []
 }: {
   credits?: { amount: number; id: string; postedAt: Date; symbol: string }[];
-  currentQuantities: Record<string, number>;
+  currentQuantities?: Record<string, number>;
   dividendsPerShare?: { date: Date; dividendPerShare: number }[];
   firstActivityDates?: Record<string, Date>;
   holdings?: unknown[];
   /** Quote which prices the adjustments without a price */
   marketPrice?: number;
+  /** BUY and SELL activities, by default one BUY per current quantity */
+  positionActivities?: {
+    date: Date;
+    quantity: number;
+    symbol: string;
+    type: 'BUY' | 'SELL';
+  }[];
   tickets?: unknown[];
 }) {
   const { accountBalanceService, prismaService, service } = createService();
 
   prismaService.patSimplefinTransaction.findMany.mockImplementation(
     ({ where }) => {
-      return Promise.resolve(where.type === 'SECURITY_CREDIT' ? credits : []);
+      return Promise.resolve(
+        where.type === 'SECURITY_CREDIT'
+          ? credits.filter(({ symbol }) => {
+              return !where.symbol?.in || where.symbol.in.includes(symbol);
+            })
+          : []
+      );
     }
   );
   prismaService.patTradeTicket.findMany.mockResolvedValue(tickets);
@@ -160,9 +179,17 @@ async function syncAccountLive({
     accountId: 'account',
     linkedAccount: 'existing'
   });
-  jest
-    .spyOn(service as any, 'getCurrentQuantities')
-    .mockResolvedValue(currentQuantities);
+  jest.spyOn(service as any, 'getPositionActivities').mockResolvedValue(
+    positionActivities ??
+      Object.entries(currentQuantities).map(([symbol, quantity]) => {
+        return {
+          quantity,
+          symbol,
+          date: new Date('2020-01-01T00:00:00Z'),
+          type: 'BUY'
+        };
+      })
+  );
   jest
     .spyOn(service as any, 'stageTransactions')
     .mockResolvedValue({ transactionsByType: {}, transactionsNew: 0 });
@@ -635,8 +662,8 @@ describe('SimplefinSyncService', () => {
       expect(activities).toEqual([]);
     });
 
-    it('never books a credit as a dividend while shares are sold', async () => {
-      const { summary } = await syncAccountLive({
+    it('books a dividend paid in the sync which sells shares of its symbol', async () => {
+      const { activities, summary } = await syncAccountLive({
         credits: [credit],
         currentQuantities: { VTI: 10, VXUS: 1, VEA: 1, VWO: 1 },
         dividendsPerShare: [
@@ -652,7 +679,187 @@ describe('SimplefinSyncService', () => {
       });
 
       expect(summary.sells).toBe(1);
+      expect(summary.dividends).toBe(1);
+      expect(activities).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ symbol: 'VTI', type: 'SELL' }),
+          expect.objectContaining({
+            symbol: 'VTI',
+            type: 'DIVIDEND',
+            unitPrice: 8.5
+          })
+        ])
+      );
+    });
+
+    it('leaves a credit with a sale which waits for its price', async () => {
+      const { summary } = await syncAccountLive({
+        credits: [credit],
+        currentQuantities: { VTI: 10, VXUS: 1, VEA: 1, VWO: 1 },
+        dividendsPerShare: [
+          { date: new Date('2023-11-06T00:00:00Z'), dividendPerShare: 0.85 }
+        ],
+        firstActivityDates: { VTI: new Date('2023-01-03T00:00:00Z') },
+        holdings: [
+          { shares: '9', symbol: 'VTI' },
+          { market_value: '1', shares: '1', symbol: 'VXUS' },
+          { market_value: '1', shares: '1', symbol: 'VEA' },
+          { market_value: '1', shares: '1', symbol: 'VWO' }
+        ]
+      });
+
+      expect(summary.sellsWithoutPrice).toBe(1);
       expect(summary.dividends).toBe(0);
+    });
+
+    describe('of a symbol sold in full', () => {
+      /** Holds 10 VTI from January and sells them on the given day */
+      const vtiSoldOn = (date: string) => {
+        return [
+          {
+            date: new Date('2023-01-03T12:00:00Z'),
+            quantity: 10,
+            symbol: 'VTI',
+            type: 'BUY' as const
+          },
+          {
+            date: new Date(`${date}T12:00:00Z`),
+            quantity: 10,
+            symbol: 'VTI',
+            type: 'SELL' as const
+          },
+          {
+            date: new Date('2023-01-03T12:00:00Z'),
+            quantity: 1,
+            symbol: 'VXUS',
+            type: 'BUY' as const
+          }
+        ];
+      };
+
+      const firstActivityDates = { VTI: new Date('2023-01-03T12:00:00Z') };
+      const holdings = [{ market_value: '1', shares: '1', symbol: 'VXUS' }];
+
+      it('books a dividend paid after the sale by the shares held on the ex-date', async () => {
+        const { activities, prismaService, summary } = await syncAccountLive({
+          firstActivityDates,
+          holdings,
+          credits: [credit],
+          dividendsPerShare: [
+            { date: new Date('2023-11-06T00:00:00Z'), dividendPerShare: 0.85 }
+          ],
+          positionActivities: vtiSoldOn('2023-11-08')
+        });
+
+        // Its name still gives the symbol to the payment
+        expect(
+          prismaService.patSimplefinSecurityName.findMany
+        ).toHaveBeenCalledWith(
+          expect.objectContaining({
+            where: expect.objectContaining({
+              symbol: { in: expect.arrayContaining(['VTI']) }
+            })
+          })
+        );
+        expect(summary.sells).toBe(0);
+        expect(summary.dividends).toBe(1);
+        expect(activities).toEqual([
+          expect.objectContaining({
+            symbol: 'VTI',
+            type: 'DIVIDEND',
+            unitPrice: 8.5
+          })
+        ]);
+      });
+
+      it('stops looking for its dividends 45 days after the sale', async () => {
+        const { activities, summary } = await syncAccountLive({
+          firstActivityDates,
+          holdings,
+          credits: [{ ...credit, postedAt: new Date('2023-10-02T00:00:00Z') }],
+          dividendsPerShare: [
+            { date: new Date('2023-09-27T00:00:00Z'), dividendPerShare: 0.85 }
+          ],
+          positionActivities: vtiSoldOn('2023-09-29')
+        });
+
+        expect(summary.dividends).toBe(0);
+        expect(activities).toEqual([]);
+      });
+    });
+
+    it('looks up the name of a symbol which Ghostfolio holds and the holdings do not list', async () => {
+      const { prismaService } = await syncAccountLive({
+        currentQuantities: { VTI: 10, VXUS: 1 },
+        holdings: [{ market_value: '1', shares: '1', symbol: 'VXUS' }]
+      });
+
+      expect(
+        prismaService.patSimplefinSecurityName.findMany
+      ).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: expect.objectContaining({
+            symbol: { in: expect.arrayContaining(['VTI']) }
+          })
+        })
+      );
+    });
+  });
+
+  describe('rememberSecurityNames', () => {
+    const vxus = {
+      description: 'Vanguard Total International Stock ETF',
+      market_value: '1',
+      shares: '1',
+      symbol: 'VXUS'
+    };
+
+    it('remembers the name of every holding', async () => {
+      const { prismaService, service } = createService();
+
+      await (service as any).rememberSecurityNames({
+        formerSymbols: [],
+        simplefinAccount: { ...schwabAccount('1'), holdings: [vxus] }
+      });
+
+      expect(
+        prismaService.patSimplefinSecurityName.upsert
+      ).toHaveBeenCalledWith(
+        expect.objectContaining({
+          create: {
+            name: 'VANGUARD TOTAL INTERNATIONAL STOCK ETF',
+            simplefinAccountId: '1',
+            symbol: 'VXUS'
+          }
+        })
+      );
+    });
+
+    it('gives a payment of a former holding its symbol', async () => {
+      const { prismaService, service } = createService();
+
+      prismaService.patSimplefinSecurityName.findMany.mockResolvedValue([
+        { name: 'VANGUARD TOTAL STOCK MARKET ETF', symbol: 'VTI' }
+      ]);
+
+      const securityNames = await (service as any).rememberSecurityNames({
+        formerSymbols: ['VTI', 'VXUS'],
+        simplefinAccount: { ...schwabAccount('1'), holdings: [vxus] }
+      });
+
+      expect(
+        prismaService.patSimplefinSecurityName.findMany
+      ).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: { simplefinAccountId: '1', symbol: { in: ['VTI'] } }
+        })
+      );
+      expect(
+        classifyTransaction(
+          { amount: '8.50', payee: 'VANGUARD TOTAL STOCK MARKET ETF' },
+          securityNames
+        )
+      ).toEqual({ symbol: 'VTI', type: 'SECURITY_CREDIT' });
     });
   });
 

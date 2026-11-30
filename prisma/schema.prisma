@@ -444,6 +444,18 @@ model PatSimplefinAccount {
   @@index([userId])
 }
 
+// The name (normalized) under which SimpleFIN last listed a security in the
+// holdings of an account, so that a transaction which names a security sold
+// since, e.g. its last dividend, still gets its symbol
+model PatSimplefinSecurityName {
+  name               String
+  simplefinAccountId String
+  symbol             String
+  updatedAt          DateTime @updatedAt
+
+  @@id([simplefinAccountId, symbol])
+}
+
 model PatSimplefinSyncRun {
   dryRun       Boolean
   error        String?

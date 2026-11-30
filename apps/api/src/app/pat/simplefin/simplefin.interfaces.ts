@@ -85,6 +85,14 @@ export interface HoldingAdjustment {
   unitPrice?: number;
 }
 
+/** A BUY or SELL activity of a position in Ghostfolio */
+export interface PositionActivity {
+  date: Date;
+  quantity: number;
+  symbol: string;
+  type: 'BUY' | 'SELL';
+}
+
 export interface SecurityName {
   /** Name of the security, normalized with normalizeSecurityName */
   name: string;

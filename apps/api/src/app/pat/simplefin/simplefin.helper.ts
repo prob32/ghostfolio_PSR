@@ -9,6 +9,7 @@ import type {
   ClassifiedTransaction,
   DividendPerShare,
   HoldingAdjustment,
+  PositionActivity,
   SecurityName,
   SimplefinAccount,
   SimplefinHolding,
@@ -197,6 +198,30 @@ export function findSymbolBySecurityName({
 }
 
 /**
+ * The names of the held securities and of former ones, without a former
+ * name which matches a held one: it would leave a transaction which names
+ * the held security without a symbol
+ */
+export function mergeSecurityNames({
+  formerNames,
+  heldNames
+}: {
+  formerNames: SecurityName[];
+  heldNames: SecurityName[];
+}) {
+  return [
+    ...heldNames,
+    ...formerNames.filter(({ name }) => {
+      return !heldNames.some((heldName) => {
+        return Boolean(
+          matchSecurityName({ securityNames: [heldName], text: name })
+        );
+      });
+    })
+  ];
+}
+
+/**
  * The symbol whose name a text matches, with the words of the text after the
  * name; null if the text matches the names of two symbols
  */
@@ -251,11 +276,14 @@ function matchSecurityName({
  * the dividend per share times one of the share counts
  */
 export function isDividendPayment({
+  activities,
   amount,
   dividends,
   postedAt,
   quantities
 }: {
+  /** BUY and SELL activities of the symbol, for the shares on the ex-date */
+  activities: PositionActivity[];
   amount: number;
   dividends: DividendPerShare[];
   postedAt: Date;
@@ -272,7 +300,10 @@ export function isDividendPayment({
       return false;
     }
 
-    return quantities.some((quantity) => {
+    return [
+      ...quantities,
+      getQuantityOnExDate({ activities, exDate: date })
+    ].some((quantity) => {
       const expected = dividendPerShare * quantity;
 
       return (
@@ -282,6 +313,70 @@ export function isDividendPayment({
       );
     });
   });
+}
+
+/**
+ * Shares which a dividend with this ex-date pays: those held at the start of
+ * the day, i.e. of the activities of the days before. A sale on the ex-date
+ * keeps the dividend, a purchase on it does not get it.
+ */
+export function getQuantityOnExDate({
+  activities,
+  exDate
+}: {
+  activities: PositionActivity[];
+  exDate: Date;
+}) {
+  return activities
+    .filter(({ date }) => {
+      return differenceInCalendarDays(exDate, date) > 0;
+    })
+    .reduce((quantity, activity) => {
+      return quantity + getSignedQuantity(activity);
+    }, 0);
+}
+
+/**
+ * Symbols with a sale up to DIVIDEND_PAYMENT_DELAY_IN_DAYS before the date: a
+ * dividend of shares sold on or after the ex-date is paid after the sale
+ */
+export function getRecentlySoldSymbols({
+  activities,
+  date
+}: {
+  activities: PositionActivity[];
+  date: Date;
+}) {
+  return new Set(
+    activities
+      .filter((activity) => {
+        return (
+          activity.type === 'SELL' &&
+          differenceInCalendarDays(date, activity.date) <=
+            DIVIDEND_PAYMENT_DELAY_IN_DAYS
+        );
+      })
+      .map(({ symbol }) => {
+        return symbol;
+      })
+  );
+}
+
+/** Share count per symbol from the BUY and SELL activities */
+export function getQuantities(activities: PositionActivity[]) {
+  const quantities: Record<string, number> = {};
+
+  for (const activity of activities) {
+    quantities[activity.symbol] =
+      (quantities[activity.symbol] ?? 0) + getSignedQuantity(activity);
+  }
+
+  return quantities;
+}
+
+/** The change of the share count by an activity */
+function getSignedQuantity({ quantity, type }: PositionActivity) {
+  return type === 'BUY' ? quantity : -quantity;
 }
 
 /**
