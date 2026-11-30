@@ -579,15 +579,23 @@ export function getHoldingAdjustments({
   return adjustments.sort((a, b) => a.symbol.localeCompare(b.symbol));
 }
 
+/** An adjustment which sells every share of its symbol */
+export function isFullSale({
+  targetQuantity,
+  type
+}: Pick<HoldingAdjustment, 'targetQuantity' | 'type'>) {
+  return type === 'SELL' && targetQuantity <= QUANTITY_TOLERANCE;
+}
+
 /**
  * Guards against a sync which would empty the portfolio because SimpleFIN
  * returned an incomplete set of holdings for a day: most (more than half) of
  * the held symbols sold in full is treated as bad data, not as trades.
  *
- * A symbol which a trade ticket sells (ticketSaleSymbols) is a trade Pat
- * decided on, so it counts neither as held nor as sold: the test then asks
- * whether most of the other symbols vanished, which still catches a day on
- * which SimpleFIN lists none or few of the holdings.
+ * A symbol which a placed trade ticket sells in full (ticketSaleSymbols) is a
+ * trade Pat made, so it counts neither as held nor as sold: the test then
+ * asks whether most of the other held symbols vanished, and also flags the
+ * only other symbol vanishing.
  */
 export function isSuspiciousLiquidation({
   adjustments,
@@ -598,35 +606,35 @@ export function isSuspiciousLiquidation({
   currentQuantities: Record<string, number>;
   ticketSaleSymbols?: ReadonlySet<string>;
 }) {
-  const heldSymbols = Object.entries(currentQuantities).filter(
-    ([symbol, quantity]) => {
-      return quantity > QUANTITY_TOLERANCE && !ticketSaleSymbols.has(symbol);
-    }
-  ).length;
+  const heldSymbols = Object.keys(currentQuantities).filter((symbol) => {
+    return currentQuantities[symbol] > QUANTITY_TOLERANCE;
+  });
 
-  if (heldSymbols < 2) {
+  if (heldSymbols.length < 2) {
     return false;
   }
 
-  const fullSales = adjustments.filter(({ symbol, targetQuantity, type }) => {
-    return (
-      type === 'SELL' &&
-      targetQuantity <= QUANTITY_TOLERANCE &&
-      !ticketSaleSymbols.has(symbol)
-    );
+  const heldSymbolsWithoutTicket = heldSymbols.filter((symbol) => {
+    return !ticketSaleSymbols.has(symbol);
   }).length;
 
-  return fullSales / heldSymbols > 0.5;
+  if (heldSymbolsWithoutTicket === 0) {
+    return false;
+  }
+
+  const fullSales = adjustments.filter((adjustment) => {
+    return isFullSale(adjustment) && !ticketSaleSymbols.has(adjustment.symbol);
+  }).length;
+
+  return fullSales / heldSymbolsWithoutTicket > 0.5;
 }
 
-/** Statuses of a trade ticket whose sales Pat has decided on */
-const TICKET_STATUSES_OF_A_DECIDED_SALE = new Set(['APPROVED', 'PLACED']);
-
 /**
- * Gives the symbols which a trade ticket sells in the account (any SELL leg
- * of the YAHOO data source, the only one the sync books), of the tickets
- * which Pat approved or placed on or after notBefore. A placed ticket counts
- * from the day it was placed, an approved one from the day of the approval.
+ * Gives the symbols which a trade ticket sells in full in the account: the
+ * SELL legs of ALL shares (or a FRACTION of 1) of the YAHOO data source, the
+ * only one the sync books, of the tickets which Pat placed on or after
+ * notBefore. An approved ticket does not count, as its orders may not be in
+ * yet: Pat marks a ticket as placed once they are.
  */
 export function getTicketSaleSymbols({
   accountId,
@@ -636,7 +644,6 @@ export function getTicketSaleSymbols({
   accountId: string;
   notBefore: Date;
   tickets: {
-    decidedAt: Date | null;
     legs: unknown;
     placedAt: Date | null;
     status: string;
@@ -644,24 +651,29 @@ export function getTicketSaleSymbols({
 }) {
   const symbols = new Set<string>();
 
-  for (const { decidedAt, legs, placedAt, status } of tickets) {
-    const decidedOrPlacedAt = placedAt ?? decidedAt;
-
-    if (
-      !TICKET_STATUSES_OF_A_DECIDED_SALE.has(status) ||
-      !decidedOrPlacedAt ||
-      decidedOrPlacedAt < notBefore
-    ) {
+  for (const { legs, placedAt, status } of tickets) {
+    if (status !== 'PLACED' || !placedAt || placedAt < notBefore) {
       continue;
     }
 
-    for (const leg of parseLegs(legs)) {
+    for (const {
+      accountId: legAccountId,
+      action,
+      dataSource,
+      sizing,
+      symbol
+    } of parseLegs(legs)) {
+      const isAllShares =
+        sizing.type === 'ALL' ||
+        (sizing.type === 'FRACTION' && sizing.value >= 1);
+
       if (
-        leg.accountId === accountId &&
-        leg.action === 'SELL' &&
-        leg.dataSource === 'YAHOO'
+        legAccountId === accountId &&
+        action === 'SELL' &&
+        dataSource === 'YAHOO' &&
+        isAllShares
       ) {
-        symbols.add(leg.symbol);
+        symbols.add(symbol);
       }
     }
   }

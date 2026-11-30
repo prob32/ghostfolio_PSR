@@ -653,11 +653,37 @@ describe('SimpleFIN helper', () => {
           ).toBe(true);
         }
       });
+
+      it('flags the only other symbol vanishing', () => {
+        const quantities = { A: 1, B: 1, C: 1 };
+
+        expect(
+          isSuspiciousLiquidation({
+            adjustments: getHoldingAdjustments({
+              currentQuantities: quantities,
+              holdings: []
+            }),
+            currentQuantities: quantities,
+            ticketSaleSymbols: new Set(['A', 'B'])
+          })
+        ).toBe(true);
+
+        expect(
+          isSuspiciousLiquidation({
+            adjustments: getHoldingAdjustments({
+              currentQuantities: quantities,
+              holdings: []
+            }),
+            currentQuantities: quantities,
+            ticketSaleSymbols: new Set(['A', 'B', 'C'])
+          })
+        ).toBe(false);
+      });
     });
   });
 
   describe('getTicketSaleSymbols', () => {
-    const notBefore = new Date('2023-10-15T00:00:00Z');
+    const notBefore = new Date('2023-11-04T00:00:00Z');
 
     const leg = (overrides: Record<string, unknown> = {}) => {
       return {
@@ -674,15 +700,14 @@ describe('SimpleFIN helper', () => {
 
     const ticket = (overrides: Record<string, unknown> = {}) => {
       return {
-        decidedAt: new Date('2023-11-13T20:00:00Z'),
         legs: [leg()],
-        placedAt: null,
-        status: 'APPROVED',
+        placedAt: new Date('2023-11-13T16:00:00Z'),
+        status: 'PLACED',
         ...overrides
       };
     };
 
-    it('gives the sold symbols of the account of approved and placed tickets', () => {
+    it('gives the symbols which placed tickets sell in full in the account', () => {
       expect(
         getTicketSaleSymbols({
           notBefore,
@@ -691,68 +716,54 @@ describe('SimpleFIN helper', () => {
             ticket({
               legs: [
                 leg(),
-                leg({ sizing: { type: 'SHARES', value: 3 }, symbol: 'B' }),
+                leg({ sizing: { type: 'FRACTION', value: 1 }, symbol: 'B' }),
                 leg({ action: 'BUY', symbol: 'K' }),
                 leg({ accountId: 'other', symbol: 'Z' }),
                 leg({ dataSource: 'MANUAL', symbol: 'HOUSE' }),
                 { symbol: 'BROKEN' }
               ]
             }),
-            ticket({
-              legs: [leg({ symbol: 'C' })],
-              placedAt: new Date('2023-11-14T16:00:00Z'),
-              status: 'PLACED'
-            })
+            ticket({ legs: [leg({ symbol: 'C' })], placedAt: notBefore })
           ]
         })
       ).toEqual(new Set(['A', 'B', 'C']));
     });
 
-    it('skips tickets which Pat did not approve', () => {
-      for (const status of ['PROPOSED', 'REJECTED', 'WITHDRAWN']) {
-        expect(
-          getTicketSaleSymbols({
-            notBefore,
-            accountId: 'own',
-            tickets: [ticket({ status })]
-          }).size
-        ).toBe(0);
-      }
-    });
-
-    it('skips tickets decided or placed before the window', () => {
-      const before = new Date(notBefore.getTime() - 1);
-
+    it('skips the legs which sell only part of a position', () => {
       expect(
         getTicketSaleSymbols({
           notBefore,
           accountId: 'own',
           tickets: [
-            ticket({ decidedAt: before }),
-            ticket({ decidedAt: null }),
             ticket({
-              decidedAt: before,
-              placedAt: before,
-              status: 'PLACED'
+              legs: [
+                leg({ sizing: { type: 'FRACTION', value: 0.5 }, symbol: 'B' }),
+                leg({ sizing: { type: 'SHARES', value: 3 }, symbol: 'C' }),
+                leg({ sizing: { type: 'AMOUNT', value: 100 }, symbol: 'D' })
+              ]
             })
           ]
         }).size
       ).toBe(0);
+    });
 
-      // A ticket approved long ago counts from the day it was placed
-      expect(
-        getTicketSaleSymbols({
-          notBefore,
-          accountId: 'own',
-          tickets: [
-            ticket({
-              decidedAt: before,
-              placedAt: notBefore,
-              status: 'PLACED'
-            })
-          ]
-        })
-      ).toEqual(new Set(['A']));
+    it('skips tickets which are not placed, or placed before the window', () => {
+      for (const overrides of [
+        { placedAt: null, status: 'APPROVED' },
+        { status: 'PROPOSED' },
+        { status: 'REJECTED' },
+        { status: 'WITHDRAWN' },
+        { placedAt: null },
+        { placedAt: new Date(notBefore.getTime() - 1) }
+      ]) {
+        expect(
+          getTicketSaleSymbols({
+            notBefore,
+            accountId: 'own',
+            tickets: [ticket(overrides)]
+          }).size
+        ).toBe(0);
+      }
     });
   });
 

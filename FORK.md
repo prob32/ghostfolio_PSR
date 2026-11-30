@@ -115,14 +115,15 @@ account the summary then shows one of these fields set, or an `error`:
 | `symbolsFailed`         | Symbols Ghostfolio refused to import; tried again on the next sync           |
 
 "Most" means more than half of the held symbols, sold in full in one sync.
-A symbol which a trade ticket sells (see [Research tab](#research-tab)) does
-not count: a SELL leg which names the symbol in that account, of a ticket
-approved or placed in the 30 days before the balance, makes its sale in full
-a trade. `fullSalesByTicket` counts these. A switch of funds which sells most
-of an account is therefore booked once its ticket is approved, while a day on
-which SimpleFIN lists none or few of the other holdings is still held back.
-An account held back for lack of a ticket syncs on the first run after the
-ticket is approved, or after its trades are booked by hand.
+A sale which Pat placed with a trade ticket (see [Research tab](#research-tab))
+does not count: a SELL leg of all shares of a symbol in that account, of a
+ticket marked as placed in the 10 days before the balance, makes the sale in
+full of that symbol a trade, and `fullSalesByTicket` counts these. The test
+then asks whether most of the other held symbols vanished, or the only other
+one. A switch of funds which sells most of an account is thus booked on the
+first sync after its ticket is marked as placed. An approved ticket does not
+count, as its orders may not be in yet; until it is marked as placed, or its
+trades are booked by hand, the account is held back.
 
 Schwab names only the security in a transaction, without a word such as
 dividend or buy, and without the symbol. The sync finds the symbol by the name
@@ -289,7 +290,8 @@ on how to execute it. It moves through these states:
   symbol, quantity, order type and timing, with copy buttons for the symbol,
   the quantity and the limit price. Pat enters them at schwab.com and
   then marks the ticket as placed; the SimpleFIN sync books the trades, also
-  a sale of most of the account (see `suspiciousLiquidation`).
+  a sale of most of the account (see `suspiciousLiquidation`), which it holds
+  back until the ticket is marked as placed.
 
 **Library.** Research notes, one per key (e.g. `CP-001`, `framework`,
 `xray-2026-11`), of the kinds `MEMO`, `REPORT`, `FRAMEWORK` and `NOTE`, with a
