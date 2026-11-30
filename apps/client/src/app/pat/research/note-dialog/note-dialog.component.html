@@ -1,0 +1,80 @@
+<gf-dialog-header
+  position="center"
+  [deviceType]="data.deviceType"
+  [title]="data.note.title"
+  (closeButtonClicked)="onClose()"
+/>
+
+<div class="flex-grow-1" mat-dialog-content>
+  <div class="align-items-center d-flex flex-wrap gf-pat-gap mb-3">
+    @if (data.note.status) {
+      <span
+        class="badge fw-normal px-2 rounded-pill text-uppercase"
+        [class]="getStatusClass(data.note.status)"
+        >{{ data.note.status }}</span
+      >
+    }
+    <span class="small text-body-secondary"
+      >{{ data.note.key }} · {{ kindLabels[data.note.kind] }} · revision
+      {{ data.note.revision }} · updated
+      {{ data.note.updatedAt | date: 'medium' }}
+      @if (data.note.asOf) {
+        · ledger snapshot {{ data.note.asOf | date: 'medium' }}
+      }
+    </span>
+  </div>
+
+  <p>{{ data.note.summary }}</p>
+
+  @if (data.note.holdings.length > 0 || data.note.links.length > 0) {
+    <div class="align-items-center d-flex flex-wrap gf-pat-gap mb-3">
+      @for (holding of data.note.holdings; track $index) {
+        <a
+          class="badge fw-normal gf-pat-chip px-2 rounded-pill"
+          queryParamsHandling="merge"
+          [queryParams]="{
+            dataSource: holding.dataSource,
+            holdingDetailDialog: true,
+            symbol: holding.symbol
+          }"
+          [routerLink]="[]"
+          >{{ holding.symbol }}</a
+        >
+      }
+      @for (link of data.note.links; track $index) {
+        <a rel="noopener noreferrer" target="_blank" [href]="link.url">{{
+          link.label
+        }}</a>
+      }
+    </div>
+  }
+
+  @if (body(); as body) {
+    <markdown class="d-block gf-pat-markdown" [data]="body" />
+  } @else if (error()) {
+    <p class="text-danger">
+      {{ error() }}
+      <button mat-button type="button" (click)="loadBody()">Try again</button>
+    </p>
+  } @else {
+    <ngx-skeleton-loader
+      animation="pulse"
+      [theme]="{ height: '1rem', width: '100%' }"
+    />
+    <ngx-skeleton-loader
+      animation="pulse"
+      [theme]="{ height: '1rem', width: '75%' }"
+    />
+  }
+
+  @if (data.note.source) {
+    <p class="mb-0 mt-3 small text-body-secondary">
+      Full research: <code>{{ data.note.source }}</code>
+    </p>
+  }
+</div>
+
+<gf-dialog-footer
+  [deviceType]="data.deviceType"
+  (closeButtonClicked)="onClose()"
+/>

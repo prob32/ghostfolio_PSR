@@ -17,29 +17,57 @@ runs on a private server that only the tailnet can reach.
   sectors, countries and top holdings of a fund, and price history with
   return, volatility, drawdown and dividends. They read public market data
   through Ghostfolio's data providers and store nothing.
+- **Full API tools for Claude** (`apps/api/src/app/pat/api`): tools of the
+  model context protocol which reach every route of the REST API, admin
+  included, as the user who granted the access, with a dry run, a backup and
+  an audit log for each write, and a paced gather of the market data, one
+  symbol at a time. Off unless an access is named in `PAT_API_ACCESS_ALIASES`.
+  See below.
 - **Fund look-through** (`apps/api/src/app/pat/fund-look-through`): Yahoo
   knows no countries of many ETFs, e.g. those of Dimensional, which leaves
   the regions of the portfolio mostly unknown. Once a month it reads the
   latest N-PORT filing of each held fund at the SEC and writes the countries
   and the 100 largest holdings into the asset profile overrides.
+- **Research tab** (`apps/api/src/app/pat/research`,
+  `apps/client/src/app/pat`): a tab of the portfolio page, for admins only,
+  with a queue of trade tickets which Claude proposes and Pat approves or
+  rejects, step-by-step instructions to place an approved ticket at Schwab,
+  and a library of the research the tickets cite (decision memos, reports,
+  the strategy framework). Nothing in it places an order. See below.
 - **Image build** (`.github/workflows/pat-docker-image.yml`): every push to
   `pat` publishes `ghcr.io/prob32/ghostfolio_psr:pat`. The server only pulls
   the image and never builds it.
+- **Updates in the browser** (`apps/client/src/app/pat/pat-app-update.ts`):
+  Ghostfolio runs as an offline app, and its service worker kept showing the
+  saved version after a deploy until the page was loaded once more. The
+  client now asks for a new version when it opens. If one is ready within 30
+  seconds and the user has not typed, clicked or scrolled yet, the page
+  reloads. Otherwise, e.g. when another tab finds the new version, a snack bar
+  offers Reload, so a half-written form is not lost.
 
 ## Keeping up with upstream
 
 - `main` mirrors upstream. `pat` is the fork's branch.
 - Every upstream release gets its own pull request that merges `main` into
   `pat`, and is reviewed before it is deployed.
-- Fork code lives in its own folder (`apps/api/src/app/pat`) and its own
-  tables (`Pat*` in `prisma/schema.prisma`). The only edits to upstream files
-  are the import of `PatModule` in `app.module.ts` and the appended models in
-  the schema, each marked `Fork (prob32/ghostfolio_PSR)`, so that merges stay
+- Fork code lives in its own folders (`apps/api/src/app/pat`,
+  `apps/client/src/app/pat`, `libs/common/src/lib/pat`) and its own tables
+  (`Pat*` in `prisma/schema.prisma`). The only edits to upstream files are the
+  import of `PatModule` in `app.module.ts`, the appended models in the schema,
+  the Research tab and route spread into `portfolio-page.component.ts`
+  and `portfolio-page.routes.ts`, and `providePatAppUpdate()` in the client's
+  `main.ts`, each marked `Fork (prob32/ghostfolio_PSR)`, so that merges stay
   small. A new feature of the fork goes into `PatModule`.
 - The routes of the fork are part of the route security snapshot
   (`apps/api/src/app/__snapshots__/app.module.spec.ts.snap`). After a merge
   of upstream, regenerate it with `--updateSnapshot` and check that every
   route of the fork still needs `accessAdminControl`.
+- The full API tools read the routes from the running application, so a new
+  route of upstream is reachable without a change of the fork. The routes
+  they refuse are listed in `pat-api-route-catalog.service.spec.ts`; a new
+  route of credentials shows there as a failing test after a merge. Add its
+  path to `CREDENTIAL_PATH_PREFIXES` or `CREDENTIAL_ROUTES` in
+  `pat-api.helper.ts`.
 
 ## Configuration of the SimpleFIN connector
 
@@ -129,11 +157,176 @@ matches is retired on its own 3 days after it posts.
   and `POST /api/v1/pat/fund-look-through/refresh` runs it now, both for
   admins only.
 
+## Full API tools for Claude
+
+Eight tools of the model context protocol, next to the tools of upstream:
+
+| Tool                           | What it does                                                                                      |
+| ------------------------------ | ------------------------------------------------------------------------------------------------- |
+| `list-ghostfolio-api-routes`   | Lists every route of the REST API with its permission and how the tools treat it                  |
+| `call-ghostfolio-api`          | Calls any route: a GET at once, a write as a dry run unless `dryRun` is false                     |
+| `gather-symbol-history`        | Gathers the historical market data of up to 50 symbols, one at a time (dry run by default)        |
+| `get-gather-status`            | Shows the runs of the gather, the memory of the server and the counts of the data gathering queue |
+| `create-ghostfolio-backup`     | Keeps an export of the portfolio                                                                  |
+| `list-ghostfolio-backups`      | Lists the backups, the last 50 are kept                                                           |
+| `get-ghostfolio-backup`        | Gives a backup, which `POST /api/v1/import` brings back                                           |
+| `get-ghostfolio-api-audit-log` | Gives the audit log of the writes and the dry runs                                                |
+
+How they work: `call-ghostfolio-api` sends the call to the REST API of the
+same instance over the loopback interface, with a token of two minutes for
+the user who granted the access. The routes apply their own guards,
+permissions and validation, as for the app, so the tools reach exactly what
+that user reaches in the app. The token is never given to the caller, logged
+or stored, and `PAT_API_BASE_URL` has to be a loopback address.
+
+Who can use them: the transport lists them only for an access of the type MCP
+with the permission "View and manage", and a tool runs only if the alias of
+that access is one of `PAT_API_ACCESS_ALIASES` as well. Any other access,
+e.g. a read-only one, keeps exactly the tools it has today.
+
+Guardrails:
+
+- A write (POST, PUT, PATCH, DELETE, and the GET routes which change data)
+  is a dry run by default, which sends nothing and is written to the audit
+  log. `POST /api/v1/import` validates in Ghostfolio with `dryRun=true`.
+- A write which runs needs a `reason` of at least 10 characters. Before it is
+  sent, an export of the portfolio is kept in `PatApiBackup`; without a
+  backup, nothing is sent. An unchanged portfolio reuses its last backup.
+- `DELETE /activities`, `DELETE /user`, `DELETE /users/:id`,
+  `DELETE /user/:id`, `DELETE /admin/profile-data/:dataSource/:symbol`,
+  `DELETE /pat/research/:key` and `POST /pat/tickets/:key/withdraw` also need
+  their method and path once more in `confirm`. The export holds no research
+  and no tickets, so the backup cannot undo the last two.
+- Each write and each dry run is written to `PatApiAuditLog` with its route,
+  query, body (secrets replaced), reason, status, duration and backup.
+- Routes of credentials (accesses, API keys, security tokens, sign-ins) are
+  refused, so that no token reaches a transcript, and the values of secrets
+  in responses are replaced.
+- The bulk gathers (`POST /admin/gather`, `/admin/gather/max`,
+  `/admin/gather/profile-data` and `/admin/gather/:dataSource/:symbol`) are
+  refused in favor of `gather-symbol-history`. "Gather All Historical Market
+  Data" ran Ghostfolio out of memory on the server, which has to keep Home
+  Assistant up.
+
+`gather-symbol-history` runs a single worker for all callers. Before each
+symbol it waits until the data gathering queue has no job in progress or
+waiting (e.g. of the nightly gather) and until the memory suffices: the heap
+of Ghostfolio at most 75% of its limit, the container at most 85% of its
+limit, and at least `PAT_API_GATHER_MIN_HOST_MEMORY_MB` available on the
+host. If that takes longer than 10 minutes, it stops the remaining symbols.
+It waits for each job to end, checks the stored prices (a lost job shows as
+`failed`, a provider without older prices as `partial`) and pauses 5 seconds
+between two symbols. The runs are kept in memory, so a restart forgets them;
+gathering a symbol again is harmless.
+
+| Variable                            | Default                    | Meaning                                                          |
+| ----------------------------------- | -------------------------- | ---------------------------------------------------------------- |
+| `PAT_API_ACCESS_ALIASES`            | (unset: off)               | Comma-separated aliases of the accesses which may use the tools  |
+| `PAT_API_BASE_URL`                  | `http://127.0.0.1:${PORT}` | Origin of the REST API of this instance, a loopback address only |
+| `PAT_API_GATHER_MIN_HOST_MEMORY_MB` | `400`                      | Memory the host has to keep available while the gather runs      |
+
+To turn them off, clear `PAT_API_ACCESS_ALIASES` and restart, or delete the
+access. The tables `PatApiAuditLog` and `PatApiBackup` stay.
+
+## Research tab
+
+**Portfolio > Research** shows two lists. Only admins see the tab, as its
+routes need `accessAdminControl`. It is built from Ghostfolio's own parts
+(`gf-toggle`, outlined cards, `gf-table`, `gf-activity-type`, `gf-value` and
+detail dialogs), so it looks like the rest of the app in both themes. Tickets
+show as cards; a card opens the ticket in a dialog. A note row opens the note
+in a dialog.
+
+**Trade tickets.** A ticket is a proposed trade of 1 to 10 legs (e.g. sell
+DFAC, buy DFAU) with its strategy reasoning (Markdown), its sources, and notes
+on how to execute it. It moves through these states:
+
+| Status      | Set by                                           | Next                                  |
+| ----------- | ------------------------------------------------ | ------------------------------------- |
+| `PROPOSED`  | Claude, `PUT /api/v1/pat/tickets/:key`           | `APPROVED`, `REJECTED` or `WITHDRAWN` |
+| `APPROVED`  | Pat, with Approve in the tab                     | `PLACED`                              |
+| `PLACED`    | Pat, with Mark as placed once the orders are in  |                                       |
+| `REJECTED`  | Pat, with Reject in the tab                      |                                       |
+| `WITHDRAWN` | Claude, `POST /api/v1/pat/tickets/:key/withdraw` |                                       |
+
+- Only Pat decides. The full API tools refuse `POST /pat/tickets/:key/decision`
+  and `POST /pat/tickets/:key/placed` (`PAT_DECISION_ROUTES` in
+  `pat-api.helper.ts`), so Claude cannot approve its own proposal.
+- A decision names the `sha256` of the content which Pat read. If Claude
+  published a new revision in the meantime, the decision fails and the tab
+  reloads the ticket.
+- A decided ticket no longer changes. A new proposal gets a new key.
+- A leg may only trade in an account of `PAT_TICKET_ACCOUNT_IDS`, which lists
+  only Pat's own accounts and never one which an advisor manages (Iron Gate's
+  Joint account and Roth IRAs). A ticket which names any other account is
+  refused, and so is the approval of a ticket whose account left the list.
+- Each ticket needs at least one source: a research note of the library
+  (`noteKey`, which has to be published first) or a link. The ticket keeps
+  the revision and hash of each cited note. If a note changes before Pat
+  decides, approval fails until Claude publishes the ticket again; rejection
+  still works.
+- A leg is sized as `ALL` or `FRACTION` of the position (SELL only), `SHARES`,
+  or `AMOUNT` of money. The Schwab instructions work out the share counts from
+  the holdings of the account in Ghostfolio, so Claude never needs to name a
+  balance.
+- **How to place at Schwab** lists each order with its account, action,
+  symbol, quantity, order type and timing, with copy buttons for the symbol,
+  the quantity and the limit price. Pat enters them at schwab.com and
+  then marks the ticket as placed; the SimpleFIN sync books the trades.
+
+**Library.** Research notes, one per key (e.g. `CP-001`, `framework`,
+`xray-2026-11`), of the kinds `MEMO`, `REPORT`, `FRAMEWORK` and `NOTE`, with a
+summary, a Markdown body, the holdings they are about (which open the holding
+dialog), links, the source (e.g. the path of an evidence pack) and the time of
+the ledger snapshot. Claude publishes them with `PUT /api/v1/pat/research/:key`
+and removes one with `DELETE`, which is refused while an open or approved
+ticket cites it. A publish with unchanged content keeps the revision. Every
+revision stays in `PatResearchNoteRevision`, also after a delete, and
+`GET /api/v1/pat/research/:key/revisions/:revision` gives it.
+`/portfolio/research?note=CP-001` opens a note.
+
+Example of a ticket, sent with `call-ghostfolio-api` (a dry run first):
+
+```json
+{
+  "method": "PUT",
+  "path": "/api/v1/pat/tickets/T-2026-001",
+  "body": {
+    "title": "Collapse DFAC into DFAU",
+    "summary": "Moves the core into one fund; see CP-001.",
+    "reasoning": "## Why\n...",
+    "executionNotes": "Sell first. Buy after the sale fills.",
+    "citations": [{ "label": "CP-001 decision memo", "noteKey": "CP-001" }],
+    "legs": [
+      {
+        "accountId": "<id of the Individual account>",
+        "action": "SELL",
+        "dataSource": "YAHOO",
+        "orderType": "MARKET",
+        "sizing": { "type": "ALL" },
+        "symbol": "DFAC",
+        "timeInForce": "DAY"
+      }
+    ]
+  }
+}
+```
+
+| Variable                 | Default      | Meaning                                                                    |
+| ------------------------ | ------------ | -------------------------------------------------------------------------- |
+| `PAT_TICKET_ACCOUNT_IDS` | (unset: off) | Comma-separated ids of the Ghostfolio accounts which a ticket may trade in |
+
 ## Safety
 
 - The connector only issues `GET /accounts`, which cannot move money, and
   never logs the access URL.
-- Nothing in the fork can place a trade.
+- Nothing in the fork can place a trade. A trade ticket only records Pat's
+  decision; Pat places the orders at the broker. Ghostfolio tracks a
+  portfolio and cannot move money, so the worst case of a wrong write of the
+  full API tools is a wrong ledger, which a backup restores.
+- The full API tools call only the REST API of the same instance over the
+  loopback interface, refuse the routes of credentials and the bulk gathers,
+  and keep a backup and an entry of the audit log for each write.
 - The fund look-through only reads public data of `data.sec.gov`,
-  `efts.sec.gov` and `www.sec.gov`. It refuses any other host and sends nothing about the
-  portfolio.
+  `efts.sec.gov` and `www.sec.gov`. It refuses any other host and sends
+  nothing about the portfolio.

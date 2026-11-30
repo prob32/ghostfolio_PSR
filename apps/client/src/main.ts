@@ -36,6 +36,7 @@ import { routes } from './app/app.routes';
 import { authInterceptorProviders } from './app/core/auth.interceptor';
 import { httpResponseInterceptorProviders } from './app/core/http-response.interceptor';
 import { ModulePreloadService } from './app/core/module-preload.service';
+import { providePatAppUpdate } from './app/pat/pat-app-update';
 import { PageTitleStrategy } from './app/services/page-title.strategy';
 import { environment } from './environments/environment';
 
@@ -82,6 +83,8 @@ import { environment } from './environments/environment';
       provideIonicAngular(),
       provideMarkdown(),
       provideNgxSkeletonLoader(),
+      // Fork (prob32/ghostfolio_PSR): picks up a deploy without a second reload
+      providePatAppUpdate(),
       provideZoneChangeDetection(),
       {
         provide: DateAdapter,
