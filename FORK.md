@@ -145,7 +145,9 @@ matches is retired on its own 3 days after it posts.
 
 - It covers the funds with activities whose asset sub class is ETF or mutual
   fund and whose data source is Yahoo. A fund missing from the SEC's list of
-  tickers is matched by the tickers of the classes in the filing headers.
+  tickers, e.g. the new ETF class of a mutual fund, is found by its ticker in
+  its latest prospectus (full-text search of EDGAR), or else by the tickers of
+  the classes in the filing headers.
 - A country weighs the share of the long holdings with that country, without
   derivatives and short-term investment vehicles. A holding weighs its share
   of the net assets.
@@ -154,7 +156,9 @@ matches is retired on its own 3 days after it posts.
   it knows by a hash in `PatFundLookThrough`. To hand a fund back to it,
   clear the countries and holdings of the override.
 - It reads the large filing of a fund only when a newer one is out, and stays
-  at 4 requests a second or less, under the SEC's limit of 10.
+  at 4 requests a second or less, under the SEC's limit of 10. A busy or
+  failing answer of the SEC (429 or 5xx) is asked again twice, after 5 and 30
+  seconds.
 - `GET /api/v1/pat/fund-look-through/status` shows the last result per fund
   and `POST /api/v1/pat/fund-look-through/refresh` runs it now, both for
   admins only.
@@ -456,6 +460,6 @@ Example, sent with `call-ghostfolio-api` (a dry run first):
 - The full API tools call only the REST API of the same instance over the
   loopback interface, refuse the routes of credentials and the bulk gathers,
   and keep a backup and an entry of the audit log for each write.
-- The fund look-through only reads public data of `data.sec.gov` and
-  `www.sec.gov`. It refuses any other host and sends nothing about the
-  portfolio.
+- The fund look-through only reads public data of `data.sec.gov`,
+  `efts.sec.gov` and `www.sec.gov`. It refuses any other host and sends
+  nothing about the portfolio.

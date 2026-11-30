@@ -5,12 +5,15 @@
  */
 import { Injectable } from '@nestjs/common';
 
-const ALLOWED_HOSTS = new Set(['data.sec.gov', 'www.sec.gov']);
+const ALLOWED_HOSTS = new Set(['data.sec.gov', 'efts.sec.gov', 'www.sec.gov']);
 
 /** Time between two requests, which keeps them at 4 a second or less */
 const MIN_INTERVAL_IN_MILLISECONDS = 250;
 
 const MAX_RESPONSE_SIZE_IN_BYTES = 64 * 1024 * 1024;
+
+/** Waits before asking again after a busy (429) or failing (5xx) answer */
+const RETRY_DELAYS_IN_MILLISECONDS = [5_000, 30_000];
 
 const TIMEOUT_IN_MILLISECONDS = 60_000;
 
@@ -38,13 +41,29 @@ export class SecEdgarClientService {
       throw new Error(`Refused a request to ${hostname}`);
     }
 
-    await this.waitForTurn();
+    let response: Response;
 
-    const response = await fetch(url, {
-      headers: { Accept: '*/*', 'User-Agent': userAgent },
-      method: 'GET',
-      signal: AbortSignal.timeout(TIMEOUT_IN_MILLISECONDS)
-    });
+    for (let attempt = 0; ; attempt++) {
+      await this.waitForTurn();
+
+      response = await fetch(url, {
+        headers: { Accept: '*/*', 'User-Agent': userAgent },
+        method: 'GET',
+        signal: AbortSignal.timeout(TIMEOUT_IN_MILLISECONDS)
+      });
+
+      // A busy or failing server of the SEC is asked again a little later
+      if (
+        (response.status === 429 || response.status >= 500) &&
+        attempt < RETRY_DELAYS_IN_MILLISECONDS.length
+      ) {
+        await this.sleep(RETRY_DELAYS_IN_MILLISECONDS[attempt]);
+
+        continue;
+      }
+
+      break;
+    }
 
     if (!response.ok) {
       throw new SecRequestError(response.status, url);
@@ -59,6 +78,12 @@ export class SecEdgarClientService {
     return response.text();
   }
 
+  protected sleep(milliseconds: number) {
+    return new Promise((resolve) => {
+      setTimeout(resolve, milliseconds);
+    });
+  }
+
   private async waitForTurn() {
     const now = Date.now();
     const wait = Math.max(0, this.nextRequestAt - now);
@@ -67,9 +92,7 @@ export class SecEdgarClientService {
       Math.max(now, this.nextRequestAt) + MIN_INTERVAL_IN_MILLISECONDS;
 
     if (wait > 0) {
-      await new Promise((resolve) => {
-        setTimeout(resolve, wait);
-      });
+      await this.sleep(wait);
     }
   }
 }

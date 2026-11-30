@@ -7,6 +7,8 @@
  * largest holdings into the asset profile overrides of Ghostfolio.
  *
  * - It only reads public data of the SEC and writes nothing but overrides.
+ * - A fund which the SEC's list of tickers lacks, e.g. the new ETF class of
+ *   a mutual fund, is found by its ticker in its latest prospectus.
  * - It never replaces an override made by hand: it only replaces one which
  *   is empty or still holds exactly what it wrote the last time.
  * - It reads the large filing of a fund only if a newer one is out.
@@ -25,12 +27,15 @@ import {
 } from './fund-look-through.config';
 import {
   findFundSeries,
+  findSeriesInHeader,
   FundSeries,
+  getFilingHeaderUrl,
   getLookThroughHash,
   getNportFilings,
   isNonEmptyArray,
   NportFiling,
   parseFilingHeaderSeries,
+  parseFullTextSearchHits,
   parseFundTickers,
   parseNportPortfolio
 } from './fund-look-through.helper';
@@ -55,6 +60,11 @@ export interface FundLookThroughResult {
 }
 
 const TICKERS_URL = 'https://www.sec.gov/files/company_tickers_mf.json';
+
+const FULL_TEXT_SEARCH_URL = 'https://efts.sec.gov/LATEST/search-index';
+
+/** Prospectuses read per fund at most to find its series */
+const MAX_PROSPECTUSES_PER_FUND = 5;
 
 /** A fund files N-PORT at least every quarter, 60 days after its end */
 const FILING_LOOKBACK_IN_DAYS = 200;
@@ -183,6 +193,15 @@ export class FundLookThroughService implements OnApplicationBootstrap {
       })
     );
 
+    for (const [symbol, series] of seriesBySymbol) {
+      if (!series) {
+        seriesBySymbol.set(
+          symbol,
+          await this.findSeriesByProspectus({ symbol, userAgent })
+        );
+      }
+    }
+
     const { errorsBySymbol, filingsBySymbol } = await this.findLatestFilings({
       seriesBySymbol,
       userAgent
@@ -233,6 +252,54 @@ export class FundLookThroughService implements OnApplicationBootstrap {
     );
 
     return results;
+  }
+
+  /**
+   * The series of a fund which the list of tickers lacks, e.g. the new ETF
+   * class of a mutual fund, from the header of its latest prospectus, which
+   * the full-text search of EDGAR finds by its ticker
+   */
+  private async findSeriesByProspectus({
+    symbol,
+    userAgent
+  }: {
+    symbol: string;
+    userAgent: string;
+  }): Promise<FundSeries | undefined> {
+    try {
+      const hits = parseFullTextSearchHits(
+        await this.secEdgarClientService.getJson(
+          `${FULL_TEXT_SEARCH_URL}?q=${encodeURIComponent(`"${symbol}"`)}&forms=485BPOS,497,497K`,
+          userAgent
+        )
+      ).slice(0, MAX_PROSPECTUSES_PER_FUND);
+
+      for (const hit of hits) {
+        const seriesId = findSeriesInHeader(
+          parseFilingHeaderSeries(
+            await this.secEdgarClientService.getText(
+              getFilingHeaderUrl(hit),
+              userAgent
+            )
+          ),
+          symbol
+        );
+
+        if (seriesId) {
+          this.logger.log(
+            `Fund look-through: ${symbol} is series ${seriesId} of CIK ${hit.cik}`
+          );
+
+          return { seriesId, cik: hit.cik, classId: '' };
+        }
+      }
+    } catch (error) {
+      this.logger.warn(
+        `Could not search the prospectuses of ${symbol}: ${getErrorMessage(error)}`
+      );
+    }
+
+    return undefined;
   }
 
   /**

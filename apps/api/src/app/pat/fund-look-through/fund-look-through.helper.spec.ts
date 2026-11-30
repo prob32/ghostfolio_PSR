@@ -1,9 +1,12 @@
 import {
   findFundSeries,
+  findSeriesInHeader,
+  getFilingHeaderUrl,
   getLookThroughHash,
   getNportFilings,
   MAX_FUND_HOLDINGS,
   parseFilingHeaderSeries,
+  parseFullTextSearchHits,
   parseFundTickers,
   parseNportPortfolio
 } from './fund-look-through.helper';
@@ -396,6 +399,112 @@ describe('Fund look-through helper', () => {
           holdings: []
         })
       ).not.toBe(hash);
+    });
+  });
+  describe('parseFullTextSearchHits', () => {
+    it('gives the prospectuses among the hits, the newest first', () => {
+      const hits = parseFullTextSearchHits({
+        hits: {
+          hits: [
+            {
+              _id: '0001137439-26-000010:d10.htm',
+              _source: {
+                ciks: ['0000355437'],
+                file_date: '2026-03-20',
+                form: '497K'
+              }
+            },
+            {
+              _id: '0001137439-26-000020:d20.htm',
+              _source: {
+                adsh: '0001137439-26-000020',
+                ciks: ['0000355437', '0001816125'],
+                file_date: '2026-06-30',
+                form: '485BPOS/A',
+                root_forms: ['485BPOS']
+              }
+            },
+            // The same filing again, for another of its documents
+            {
+              _id: '0001137439-26-000010:d11.htm',
+              _source: {
+                ciks: ['0000355437'],
+                file_date: '2026-03-20',
+                form: '497K'
+              }
+            },
+            // Not a prospectus
+            {
+              _id: '0000320193-26-000001:10k.htm',
+              _source: {
+                ciks: ['0000320193'],
+                file_date: '2026-10-30',
+                form: '10-K'
+              }
+            },
+            // Without a valid accession number or CIK
+            { _id: 'nope', _source: { ciks: ['1'], form: '497K' } },
+            {
+              _id: '0001137439-26-000030:d30.htm',
+              _source: { ciks: ['abc'], form: '497K' }
+            }
+          ]
+        }
+      });
+
+      expect(hits).toEqual([
+        {
+          accessionNumber: '0001137439-26-000020',
+          cik: '355437',
+          fileDate: '2026-06-30'
+        },
+        {
+          accessionNumber: '0001137439-26-000010',
+          cik: '355437',
+          fileDate: '2026-03-20'
+        }
+      ]);
+
+      expect(getFilingHeaderUrl(hits[0])).toBe(
+        'https://www.sec.gov/Archives/edgar/data/355437/000113743926000020/0001137439-26-000020.hdr.sgml'
+      );
+    });
+
+    it('gives nothing for an unexpected answer', () => {
+      expect(parseFullTextSearchHits(undefined)).toEqual([]);
+      expect(parseFullTextSearchHits({ hits: { hits: 'nope' } })).toEqual([]);
+    });
+  });
+
+  describe('findSeriesInHeader', () => {
+    it('finds the series by the ticker of a class', () => {
+      expect(
+        findSeriesInHeader(
+          new Map([
+            ['S000000001', ['DFSCX']],
+            ['S000000002', ['DFMC', 'DFUSX']]
+          ]),
+          'dfmc'
+        )
+      ).toBe('S000000002');
+    });
+
+    it('takes the only series of a header without the ticker', () => {
+      expect(
+        findSeriesInHeader(new Map([['S000000001', ['DFSCX']]]), 'DFMC')
+      ).toBe('S000000001');
+    });
+
+    it('gives nothing when several series lack the ticker', () => {
+      expect(
+        findSeriesInHeader(
+          new Map([
+            ['S000000001', ['DFSCX']],
+            ['S000000002', []]
+          ]),
+          'DFMC'
+        )
+      ).toBeUndefined();
     });
   });
 });

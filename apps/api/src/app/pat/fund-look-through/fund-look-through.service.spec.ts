@@ -284,6 +284,61 @@ describe('FundLookThroughService', () => {
     ).toEqual([`${getFolder(DIMENSIONAL_CIK, DFAS_FILING)}/primary_doc.xml`]);
   });
 
+  it('finds a fund missing from the list of tickers by its prospectus', async () => {
+    const mutualFundCik = '355437';
+    const microCapSeries = 'S000009999';
+    const prospectus = '0001137439-26-000400';
+    const nport = '0001137439-26-000500';
+
+    const { records, service } = createService({
+      funds: [{ id: 'dfmc', symbol: 'DFMC' }],
+      responses: {
+        'https://efts.sec.gov/LATEST/search-index?q=%22DFMC%22&forms=485BPOS,497,497K':
+          {
+            hits: {
+              hits: [
+                {
+                  _id: `${prospectus}:d497k.htm`,
+                  _source: {
+                    ciks: [`000${mutualFundCik}`.padStart(10, '0')],
+                    file_date: '2026-03-20',
+                    form: '497K'
+                  }
+                }
+              ]
+            }
+          },
+        [`${getFolder(mutualFundCik, prospectus)}/${prospectus}.hdr.sgml`]:
+          getHeader(microCapSeries, ['DFSCX', 'DFMC']),
+        [`https://data.sec.gov/submissions/CIK0000${mutualFundCik}.json`]: {
+          filings: {
+            recent: {
+              accessionNumber: [nport],
+              filingDate: [format(subDays(new Date(), 40), 'yyyy-MM-dd')],
+              form: ['NPORT-P']
+            }
+          }
+        },
+        [`${getFolder(mutualFundCik, nport)}/${nport}.hdr.sgml`]: getHeader(
+          microCapSeries,
+          ['DFSCX', 'DFMC']
+        ),
+        [`${getFolder(mutualFundCik, nport)}/primary_doc.xml`]: getDocument(
+          microCapSeries,
+          [{ country: 'US', name: 'Micro Cap Co', percentage: 100 }]
+        )
+      }
+    });
+
+    const [result] = await service.refresh();
+
+    expect(result).toMatchObject({ countries: 1, status: 'UPDATED' });
+    expect(records.dfmc).toMatchObject({
+      accessionNumber: nport,
+      seriesId: microCapSeries
+    });
+  });
+
   it('does not read the filing again while the override is still its own', async () => {
     const countries = [
       { code: 'US', weight: 0.6 },
