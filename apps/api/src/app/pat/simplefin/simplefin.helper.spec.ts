@@ -7,6 +7,7 @@ import {
   getHoldingAdjustments,
   getImpliedUnitPrice,
   getSecurityNames,
+  getTicketSaleSymbols,
   isAccountIncluded,
   isDividendPayment,
   isSuspiciousLiquidation,
@@ -576,21 +577,182 @@ describe('SimpleFIN helper', () => {
       ).toBe(false);
     });
 
-    it('flags half of the portfolio sold in full', () => {
-      const currentQuantities = { A: 1, B: 1, C: 1, D: 1 };
+    it('lets half of the portfolio go, as only most of it is suspicious', () => {
+      for (const [currentQuantities, holdings] of [
+        [
+          { A: 1, B: 1, C: 1, D: 1 },
+          [
+            { shares: 1, symbol: 'A' },
+            { shares: 1, symbol: 'B' }
+          ]
+        ],
+        [{ A: 1, B: 1 }, [{ shares: 1, symbol: 'A' }]]
+      ] as const) {
+        expect(
+          isSuspiciousLiquidation({
+            currentQuantities,
+            adjustments: getHoldingAdjustments({
+              currentQuantities,
+              holdings: [...holdings]
+            })
+          })
+        ).toBe(false);
+      }
+    });
+
+    describe('with the sales of a trade ticket', () => {
+      // An account sells 6 of its 10 symbols in full and buys 3 others
+      const sold = ['A', 'B', 'C', 'D', 'E', 'F'];
+      const kept = ['G', 'H', 'I', 'J'];
+      const currentQuantities = Object.fromEntries(
+        [...sold, ...kept].map((symbol) => {
+          return [symbol, 10];
+        })
+      );
+
+      it('flags the sale without a ticket', () => {
+        expect(
+          isSuspiciousLiquidation({
+            currentQuantities,
+            adjustments: getHoldingAdjustments({
+              currentQuantities,
+              holdings: [...kept, 'K', 'L', 'M'].map((symbol) => {
+                return { shares: 10, symbol };
+              })
+            })
+          })
+        ).toBe(true);
+      });
+
+      it('lets the full sales of the ticket go', () => {
+        expect(
+          isSuspiciousLiquidation({
+            currentQuantities,
+            adjustments: getHoldingAdjustments({
+              currentQuantities,
+              holdings: [...kept, 'K', 'L', 'M'].map((symbol) => {
+                return { shares: 10, symbol };
+              })
+            }),
+            ticketSaleSymbols: new Set(sold)
+          })
+        ).toBe(false);
+      });
+
+      it('still flags most of the other symbols vanishing', () => {
+        for (const holdings of [[], [{ shares: 10, symbol: 'G' }]]) {
+          expect(
+            isSuspiciousLiquidation({
+              currentQuantities,
+              adjustments: getHoldingAdjustments({
+                currentQuantities,
+                holdings
+              }),
+              ticketSaleSymbols: new Set(sold)
+            })
+          ).toBe(true);
+        }
+      });
+    });
+  });
+
+  describe('getTicketSaleSymbols', () => {
+    const notBefore = new Date('2023-10-15T00:00:00Z');
+
+    const leg = (overrides: Record<string, unknown> = {}) => {
+      return {
+        accountId: 'own',
+        action: 'SELL',
+        dataSource: 'YAHOO',
+        orderType: 'LIMIT',
+        sizing: { type: 'ALL' },
+        symbol: 'A',
+        timeInForce: 'DAY',
+        ...overrides
+      };
+    };
+
+    const ticket = (overrides: Record<string, unknown> = {}) => {
+      return {
+        decidedAt: new Date('2023-11-13T20:00:00Z'),
+        legs: [leg()],
+        placedAt: null,
+        status: 'APPROVED',
+        ...overrides
+      };
+    };
+
+    it('gives the sold symbols of the account of approved and placed tickets', () => {
+      expect(
+        getTicketSaleSymbols({
+          notBefore,
+          accountId: 'own',
+          tickets: [
+            ticket({
+              legs: [
+                leg(),
+                leg({ sizing: { type: 'SHARES', value: 3 }, symbol: 'B' }),
+                leg({ action: 'BUY', symbol: 'K' }),
+                leg({ accountId: 'other', symbol: 'Z' }),
+                leg({ dataSource: 'MANUAL', symbol: 'HOUSE' }),
+                { symbol: 'BROKEN' }
+              ]
+            }),
+            ticket({
+              legs: [leg({ symbol: 'C' })],
+              placedAt: new Date('2023-11-14T16:00:00Z'),
+              status: 'PLACED'
+            })
+          ]
+        })
+      ).toEqual(new Set(['A', 'B', 'C']));
+    });
+
+    it('skips tickets which Pat did not approve', () => {
+      for (const status of ['PROPOSED', 'REJECTED', 'WITHDRAWN']) {
+        expect(
+          getTicketSaleSymbols({
+            notBefore,
+            accountId: 'own',
+            tickets: [ticket({ status })]
+          }).size
+        ).toBe(0);
+      }
+    });
+
+    it('skips tickets decided or placed before the window', () => {
+      const before = new Date(notBefore.getTime() - 1);
 
       expect(
-        isSuspiciousLiquidation({
-          currentQuantities,
-          adjustments: getHoldingAdjustments({
-            currentQuantities,
-            holdings: [
-              { shares: 1, symbol: 'A' },
-              { shares: 1, symbol: 'B' }
-            ]
-          })
+        getTicketSaleSymbols({
+          notBefore,
+          accountId: 'own',
+          tickets: [
+            ticket({ decidedAt: before }),
+            ticket({ decidedAt: null }),
+            ticket({
+              decidedAt: before,
+              placedAt: before,
+              status: 'PLACED'
+            })
+          ]
+        }).size
+      ).toBe(0);
+
+      // A ticket approved long ago counts from the day it was placed
+      expect(
+        getTicketSaleSymbols({
+          notBefore,
+          accountId: 'own',
+          tickets: [
+            ticket({
+              decidedAt: before,
+              placedAt: notBefore,
+              status: 'PLACED'
+            })
+          ]
         })
-      ).toBe(true);
+      ).toEqual(new Set(['A']));
     });
   });
 

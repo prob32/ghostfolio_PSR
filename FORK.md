@@ -114,6 +114,16 @@ account the summary then shows one of these fields set, or an `error`:
 | `suspiciousLiquidation` | Most positions vanished at once; the whole account is held back              |
 | `symbolsFailed`         | Symbols Ghostfolio refused to import; tried again on the next sync           |
 
+"Most" means more than half of the held symbols, sold in full in one sync.
+A symbol which a trade ticket sells (see [Research tab](#research-tab)) does
+not count: a SELL leg which names the symbol in that account, of a ticket
+approved or placed in the 30 days before the balance, makes its sale in full
+a trade. `fullSalesByTicket` counts these. A switch of funds which sells most
+of an account is therefore booked once its ticket is approved, while a day on
+which SimpleFIN lists none or few of the other holdings is still held back.
+An account held back for lack of a ticket syncs on the first run after the
+ticket is approved, or after its trades are booked by hand.
+
 Schwab names only the security in a transaction, without a word such as
 dividend or buy, and without the symbol. The sync finds the symbol by the name
 of a held security and stages the transaction as `SECURITY_CREDIT` (money from
@@ -278,7 +288,8 @@ on how to execute it. It moves through these states:
 - **How to place at Schwab** lists each order with its account, action,
   symbol, quantity, order type and timing, with copy buttons for the symbol,
   the quantity and the limit price. Pat enters them at schwab.com and
-  then marks the ticket as placed; the SimpleFIN sync books the trades.
+  then marks the ticket as placed; the SimpleFIN sync books the trades, also
+  a sale of most of the account (see `suspiciousLiquidation`).
 
 **Library.** Research notes, one per key (e.g. `CP-001`, `framework`,
 `xray-2026-11`), of the kinds `MEMO`, `REPORT`, `FRAMEWORK` and `NOTE`, with a

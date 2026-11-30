@@ -76,6 +76,7 @@ import {
   getHoldingAdjustments,
   getImpliedUnitPrice,
   getSecurityNames,
+  getTicketSaleSymbols,
   isAccountIncluded,
   isDividendPayment,
   isSuspiciousLiquidation,
@@ -120,6 +121,12 @@ const TRADE_MATCH_WINDOW_IN_DAYS = 10;
  */
 const SPLIT_GRACE_IN_DAYS = 3;
 
+/**
+ * Days before the day of the balance in which a trade ticket that Pat
+ * approved or placed explains the sale in full of the symbols it sells
+ */
+const TICKET_SALE_WINDOW_IN_DAYS = 30;
+
 /** SimpleFIN gives at most 90 days per request */
 const INITIAL_HISTORY_IN_DAYS = 89;
 
@@ -146,6 +153,11 @@ export interface SimplefinAccountSummary {
   dividendsWaiting: number;
   /** Why the account could not be synced, every digit masked */
   error?: string;
+  /**
+   * Symbols sold in full which a trade ticket that Pat approved or placed
+   * sells, hence left out of the test for a suspicious liquidation
+   */
+  fullSalesByTicket: number;
   holdingsProvided: boolean;
   holdingsReported: number;
   holdingsUnusable: number;
@@ -188,6 +200,7 @@ function getEmptyAccountSummary(): SimplefinAccountSummary {
     creditsUnexplained: 0,
     dividends: 0,
     dividendsWaiting: 0,
+    fullSalesByTicket: 0,
     holdingsProvided: false,
     holdingsReported: 0,
     holdingsUnusable: 0,
@@ -577,7 +590,33 @@ export class SimplefinSyncService implements OnApplicationBootstrap {
         ignoredSymbols: unusableSymbols
       });
 
-      if (isSuspiciousLiquidation({ adjustments, currentQuantities })) {
+      // A sale in full which Pat decided on in a trade ticket is a trade,
+      // e.g. a switch of funds which sells most of an account
+      const ticketSaleSymbols = accountId
+        ? await this.findTicketSaleSymbols({
+            accountId,
+            balanceDate,
+            userId: user.id
+          })
+        : new Set<string>();
+
+      summary.fullSalesByTicket = adjustments.filter(
+        ({ symbol, targetQuantity, type }) => {
+          return (
+            type === 'SELL' &&
+            targetQuantity <= QUANTITY_TOLERANCE &&
+            ticketSaleSymbols.has(symbol)
+          );
+        }
+      ).length;
+
+      if (
+        isSuspiciousLiquidation({
+          adjustments,
+          currentQuantities,
+          ticketSaleSymbols
+        })
+      ) {
         summary.suspiciousLiquidation = true;
         isAccountHeldBack = true;
         adjustments = [];
@@ -1098,6 +1137,32 @@ export class SimplefinSyncService implements OnApplicationBootstrap {
         adjustment.unitPrice = marketPrice;
       }
     }
+  }
+
+  /**
+   * Symbols which a trade ticket sells in the Ghostfolio account, of the
+   * tickets which Pat approved or placed in the TICKET_SALE_WINDOW_IN_DAYS
+   * before the day of the balance
+   */
+  private async findTicketSaleSymbols({
+    accountId,
+    balanceDate,
+    userId
+  }: {
+    accountId: string;
+    balanceDate: Date;
+    userId: string;
+  }) {
+    const tickets = await this.prismaService.patTradeTicket.findMany({
+      select: { decidedAt: true, legs: true, placedAt: true, status: true },
+      where: { status: { in: ['APPROVED', 'PLACED'] }, userId }
+    });
+
+    return getTicketSaleSymbols({
+      accountId,
+      tickets,
+      notBefore: subDays(startOfDay(balanceDate), TICKET_SALE_WINDOW_IN_DAYS)
+    });
   }
 
   /**
