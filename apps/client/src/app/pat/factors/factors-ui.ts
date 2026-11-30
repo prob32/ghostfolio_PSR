@@ -188,10 +188,6 @@ const LOADING_CHANGE: ChangeFormat = { digits: 2, scale: 1, unit: '' };
 
 const SHARE_CHANGE: ChangeFormat = { digits: 1, scale: 100, unit: ' pts' };
 
-const formatPercent = (value: number) => {
-  return formatShare(value);
-};
-
 /** How each metric of a guardrail reads, in one place */
 const GUARDRAIL_FORMATS: Record<
   PatGuardrailMetric,
@@ -199,7 +195,7 @@ const GUARDRAIL_FORMATS: Record<
     change: ChangeFormat;
     detail?: (guardrail: PatGuardrailView) => string | null;
     format: (value: number) => string;
-    /** Names what was measured when it can differ before and after */
+    /** Names what was measured, e.g. the sector which a limit reads */
     subject?: (guardrail: PatGuardrailView) => string | undefined;
   }
 > = {
@@ -209,23 +205,20 @@ const GUARDRAIL_FORMATS: Record<
       return formatShare(value, 2);
     }
   },
-  GROUP_SHARE: { change: SHARE_CHANGE, format: formatPercent },
+  GROUP_SHARE: { change: SHARE_CHANGE, format: formatShare },
   LARGEST_POSITION: {
     change: SHARE_CHANGE,
     detail: ({ largestSymbol }) => {
       return largestSymbol ?? null;
     },
-    format: formatPercent,
+    format: formatShare,
     subject: ({ largestSymbol }) => {
       return largestSymbol;
     }
   },
-  NON_US_SHARE: { change: SHARE_CHANGE, format: formatPercent },
+  NON_US_SHARE: { change: SHARE_CHANGE, format: formatShare },
   SECTOR_VS_BENCHMARK: {
     change: { digits: 2, scale: 1, unit: 'x' },
-    subject: ({ sector }) => {
-      return sector;
-    },
     detail: ({ benchmarkShare, sector, sectorShare }) => {
       return sectorShare === undefined || benchmarkShare === undefined
         ? null
@@ -235,6 +228,9 @@ const GUARDRAIL_FORMATS: Record<
     },
     format: (value) => {
       return `${value.toFixed(2)}x the benchmark`;
+    },
+    subject: ({ sector }) => {
+      return sector;
     }
   }
 };
@@ -743,21 +739,20 @@ export function getImpactRows(impact: PatTicketImpact): PatImpactRow[] {
         ? null
         : valueAfter - guardrail.value;
 
-    // e.g. the sector which a limit reads can change with the orders
+    // Names what each side measured, e.g. the sector which a limit reads,
+    // as the orders can change it
     const { subject } = GUARDRAIL_FORMATS[guardrail.metric];
-    const subjectBefore = subject?.(guardrail);
-    const subjectAfter = after ? subject?.(after) : undefined;
-    const named = (text: string, name: string | undefined) => {
-      return subjectBefore !== subjectAfter && name
-        ? `${text} (${name})`
-        : text;
+    const named = (text: string, view: PatGuardrailView | undefined) => {
+      const name = view ? subject?.(view) : undefined;
+
+      return name ? `${text} (${name})` : text;
     };
 
     rows.push({
-      after: named(formatGuardrailValue(guardrail, valueAfter), subjectAfter),
+      after: named(formatGuardrailValue(guardrail, valueAfter), after),
       before: named(
         formatGuardrailValue(guardrail, guardrail.value),
-        subjectBefore
+        guardrail
       ),
       change: formatChange(delta, GUARDRAIL_FORMATS[guardrail.metric].change),
       direction:

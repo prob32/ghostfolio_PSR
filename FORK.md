@@ -342,8 +342,11 @@ Example of a ticket, sent with `call-ghostfolio-api` (a dry run first):
   are left out); `GROUP_SHARE` is a group of symbols held directly, as in
   the framework's mega-7 baseline (not through funds); `NON_US_SHARE` goes
   by the countries of each holding; `SECTOR_VS_BENCHMARK` divides a sector's
-  share by its S&P 500 weight, or takes the sector with the largest ratio
-  when no sector is named; `EXPENSE_RATIO` weighs the funds' fees by value.
+  share by its S&P 500 weight; when no sector is named, a limit reads the
+  sector with the largest ratio and a goal the one with the smallest, and
+  the row names that sector. A sector which the benchmark does not weigh
+  is never compared, and a notice names it. `EXPENSE_RATIO` weighs the
+  funds' fees by value.
 
 The ticket dialog of the Research tab shows the same leans and guardrails
 before and after the orders of a proposed or approved ticket
@@ -354,8 +357,10 @@ of an account cost more than its cash, the after view assumes new money and
 says so. Money in a cash-like fund such as SWVXX pays for a buy only when a
 leg of the ticket sells it, as at the broker. These notices, and those of
 the after view (e.g. a bought fund without a factor score), show below the
-table. For a guardrail, better or worse is the direction the framework
-wants: down for a limit, up for a goal.
+table. Each guardrail row names what it measured on each side, e.g. the
+sector which a limit reads, as the orders can change it. For a guardrail,
+better or worse is the direction the framework wants: down for a limit, up
+for a goal.
 
 How it is worked out: Ghostfolio has too little price history for a factor
 regression, so Claude runs the regressions on the desktop once a month and

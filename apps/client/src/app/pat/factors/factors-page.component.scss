@@ -3,7 +3,7 @@
 
 :host {
   @include research.styles;
-  @include factors.shared;
+  @include factors.utilities;
   @include factors.theme-variables;
 
   display: block;

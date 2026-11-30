@@ -4,6 +4,7 @@
 :host {
   @include research.styles;
   @include factors.theme-variables;
+  @include factors.utilities;
 
   display: block;
 
@@ -25,16 +26,8 @@
     }
   }
 
-  .gf-pat-better {
-    color: var(--gf-pat-status-good);
-  }
-
   .gf-pat-direction {
     font-size: 0.75rem;
-  }
-
-  .gf-pat-worse {
-    color: var(--gf-pat-status-bad);
   }
 }
 

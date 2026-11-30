@@ -406,25 +406,55 @@ describe('guardrail edge cases', () => {
     const { payload, summary } = model({ benchmark, guardrails });
 
     // e.g. a None which a Python publisher writes for a stock
-    payload.scores[0].expenseRatio = null as unknown as number;
+    payload.scores[0].expenseRatio = null;
 
     const view = buildFactorView({
       computedAt: NOW,
       ironGateConfigured: true,
       model: { payload, summary },
       positions: [
-        position('AAA', 'IRON_GATE', 300),
-        position('BBB', 'IRON_GATE', 700, {
+        position('AAA', 'IRON_GATE', 700),
+        position('BBB', 'IRON_GATE', 300, {
           sectors: [{ name: 'Information Technology', weight: 1 }]
         })
       ]
     });
 
-    expect(view.guardrails[0]).toMatchObject({ largestSymbol: 'BBB' });
+    // Read as a fund, AAA would drop out and BBB would be the largest
+    expect(view.guardrails[0]).toMatchObject({
+      largestSymbol: 'AAA',
+      value: 0.7
+    });
     // A sector which the benchmark does not weigh is named, not dropped quietly
     expect(view.notices).toContain(
-      'The benchmark has no weight for Information Technology, so the sector guardrails leave it out.'
+      'The benchmark has no weight for Information Technology, so no sector guardrail compares it.'
     );
+  });
+
+  it('counts only stocks as single names', () => {
+    const view = buildFactorView({
+      computedAt: NOW,
+      ironGateConfigured: true,
+      model: model({
+        benchmark,
+        guardrails,
+        scores: [score('AAA', {}), score('COIN', {}), score('NEW', {})]
+      }),
+      positions: [
+        position('AAA', 'IRON_GATE', 200),
+        // Neither a stock nor a fund, and no fee in the model
+        position('COIN', 'IRON_GATE', 500, {
+          assetSubClass: 'CRYPTOCURRENCY'
+        }),
+        // e.g. a buy of a symbol Ghostfolio has no profile of
+        position('NEW', 'IRON_GATE', 300, { assetSubClass: null })
+      ]
+    });
+
+    expect(view.guardrails[0]).toMatchObject({
+      largestSymbol: 'AAA',
+      value: 0.2
+    });
   });
 });
 

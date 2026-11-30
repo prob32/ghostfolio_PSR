@@ -25,11 +25,21 @@
   --gf-pat-zero: rgba(var(--palette-foreground-text-dark), 0.5);
 }
 
-// Shared by the parts of the tab: a gap for legends and keys, wider than
-// the .gf-pat-gap of the research styles, and a pill around a short status
-@mixin shared {
+// Small classes which the parts of the tab and the ticket panel share: a
+// gap for legends and keys, wider than the .gf-pat-gap of the research
+// styles, a pill around a short status, and the ink of a status (shown
+// only with its label)
+@mixin utilities {
+  .gf-pat-bad {
+    color: var(--gf-pat-status-bad);
+  }
+
   .gf-pat-gap-wide {
     gap: 0.25rem 1rem;
+  }
+
+  .gf-pat-good {
+    color: var(--gf-pat-status-good);
   }
 
   .gf-pat-pill {

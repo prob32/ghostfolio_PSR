@@ -257,9 +257,9 @@ export function buildFactorView({
 
     if (unmatchedSectors.length > 0) {
       notices.push(
-        `The benchmark has no weight for ${unmatchedSectors.join(', ')}, so the sector guardrails leave ${
+        `The benchmark has no weight for ${unmatchedSectors.join(', ')}, so no sector guardrail compares ${
           unmatchedSectors.length === 1 ? 'it' : 'them'
-        } out.`
+        }.`
       );
     }
 
@@ -505,22 +505,20 @@ function getUnmatchedSectors({
     return [];
   }
 
-  const weighed = new Set(
-    (payload.benchmark?.sectors ?? [])
-      .filter(({ weight }) => {
-        return weight > 0;
-      })
-      .map(({ name }) => {
-        return name.toLowerCase();
-      })
-  );
+  const weighed = getWeighedSectors(payload);
 
   return [
     ...new Set(
       invested.flatMap(({ sectors }) => {
         return sectors
           .filter(({ name, weight }) => {
-            return weight > 0 && !!name && !weighed.has(name.toLowerCase());
+            return (
+              weight > 0 &&
+              !!name &&
+              !weighed.some((sector) => {
+                return isSameSector(sector.name, name);
+              })
+            );
           })
           .map(({ name }) => {
             return name;
@@ -528,6 +526,18 @@ function getUnmatchedSectors({
       })
     )
   ].sort();
+}
+
+/** The sectors of the benchmark with a weight, which a guardrail can read */
+function getWeighedSectors(payload: PatFactorModelPayload) {
+  return (payload.benchmark?.sectors ?? []).filter(({ weight }) => {
+    return weight > 0;
+  });
+}
+
+/** Sector names match whatever their case, e.g. "Technology" and "technology" */
+function isSameSector(a: string | null | undefined, b: string) {
+  return a?.toLowerCase() === b.toLowerCase();
 }
 
 /** The positions of a part, or every position for TOTAL */
@@ -652,22 +662,21 @@ function getGuardrailView({
       break;
     }
     case 'SECTOR_VS_BENCHMARK': {
-      const wanted = guardrail.sector?.toLowerCase();
       const sectorsOf = ({ sectors }: PatFactorPosition) => {
         return sectors;
       };
       // Without a sector, a limit reads the sector furthest above its
       // benchmark weight and a goal the one furthest below
       const order = guardrail.comparison === 'AT_MOST' ? -1 : 1;
-      const [reading] = (payload.benchmark?.sectors ?? [])
-        .filter(({ name, weight }) => {
-          return weight > 0 && (!wanted || name.toLowerCase() === wanted);
+      const [reading] = getWeighedSectors(payload)
+        .filter(({ name }) => {
+          return !guardrail.sector || isSameSector(name, guardrail.sector);
         })
         .flatMap(({ name, weight }) => {
           const { share } = getBreakdownShare({
             breakdown: sectorsOf,
             isMatch: (sector) => {
-              return sector.name?.toLowerCase() === name.toLowerCase();
+              return isSameSector(sector.name, name);
             },
             positions: members
           });
@@ -1065,14 +1074,14 @@ export function getFactorModelProblems(payload: PatFactorModelPayload) {
     }
 
     if (guardrail.metric === 'SECTOR_VS_BENCHMARK') {
-      const sector = guardrail.sector?.toLowerCase();
+      const { sector } = guardrail;
 
       if (!payload.benchmark) {
         problems.push(`guardrail ${guardrail.id} needs a benchmark`);
       } else if (
         sector &&
-        !payload.benchmark.sectors.some(({ name, weight }) => {
-          return name.toLowerCase() === sector && weight > 0;
+        !getWeighedSectors(payload).some(({ name }) => {
+          return isSameSector(name, sector);
         })
       ) {
         problems.push(

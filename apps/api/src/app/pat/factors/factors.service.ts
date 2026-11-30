@@ -333,7 +333,7 @@ export class PatFactorsService {
 
       if (!profile && leg.action === 'BUY') {
         notices.push(
-          `${label}: Ghostfolio has no profile of it yet, so its countries and sectors are unknown.`
+          `${label}: Ghostfolio has no profile of it yet, so its countries, its sectors and whether it is a single stock are unknown.`
         );
       }
     }

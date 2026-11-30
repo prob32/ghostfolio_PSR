@@ -24,7 +24,7 @@ import { REQUEST } from '@nestjs/core';
 import { AuthGuard } from '@nestjs/passport';
 import { StatusCodes } from 'http-status-codes';
 
-import { assertResearchKey } from './research.helper';
+import { parseResearchKey } from './research.helper';
 import {
   DecidePatTradeTicketDto,
   PatTradeTicketNoteDto,
@@ -51,7 +51,7 @@ export class PatTicketController {
   @UseGuards(AuthGuard('jwt'), HasPermissionGuard)
   public async getTicket(@Param('key') key: string) {
     return this.patTicketService.getTicket({
-      key: assertResearchKey(key),
+      key: parseResearchKey(key),
       userId: this.request.user.id
     });
   }
@@ -66,7 +66,7 @@ export class PatTicketController {
   ) {
     return this.patTicketService.upsertTicket({
       data,
-      key: assertResearchKey(key),
+      key: parseResearchKey(key),
       userId: this.request.user.id
     });
   }
@@ -82,7 +82,7 @@ export class PatTicketController {
   ) {
     return this.patTicketService.decide({
       data,
-      key: assertResearchKey(key),
+      key: parseResearchKey(key),
       userId: this.request.user.id
     });
   }
@@ -98,7 +98,7 @@ export class PatTicketController {
   ) {
     return this.patTicketService.markPlaced({
       data,
-      key: assertResearchKey(key),
+      key: parseResearchKey(key),
       userId: this.request.user.id
     });
   }
@@ -113,7 +113,7 @@ export class PatTicketController {
   ) {
     return this.patTicketService.withdraw({
       data,
-      key: assertResearchKey(key),
+      key: parseResearchKey(key),
       userId: this.request.user.id
     });
   }

@@ -411,7 +411,7 @@ describe('getImpactRows', () => {
     ]);
   });
 
-  it('names the sector of a reading when the orders change it', () => {
+  it('names the sector of each reading, which the orders can change', () => {
     const sector = guardrail({
       comparison: 'AT_MOST',
       metric: 'SECTOR_VS_BENCHMARK',
@@ -419,19 +419,25 @@ describe('getImpactRows', () => {
       target: 2,
       value: 3
     });
-    const [row] = getImpactRows({
-      after: {
-        ...VIEW,
-        guardrails: [{ ...sector, sector: 'Energy', value: 1.5 }]
-      },
-      before: { ...VIEW, guardrails: [sector] },
-      notices: [],
-      ticketKey: 'T-2026-001',
-      ticketRevision: 1
-    });
+    const rowAfter = (after: typeof sector) => {
+      return getImpactRows({
+        after: { ...VIEW, guardrails: [after] },
+        before: { ...VIEW, guardrails: [sector] },
+        notices: [],
+        ticketKey: 'T-2026-001',
+        ticketRevision: 1
+      })[0];
+    };
 
-    expect(row).toMatchObject({
-      after: '1.50x the benchmark (Energy)',
+    expect(rowAfter({ ...sector, sector: 'Energy', value: 1.5 })).toMatchObject(
+      {
+        after: '1.50x the benchmark (Energy)',
+        before: '3.00x the benchmark (Utilities)',
+        direction: 1
+      }
+    );
+    expect(rowAfter({ ...sector, value: 2.5 })).toMatchObject({
+      after: '2.50x the benchmark (Utilities)',
       before: '3.00x the benchmark (Utilities)',
       direction: 1
     });

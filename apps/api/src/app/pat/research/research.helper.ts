@@ -70,7 +70,7 @@ export function isValidResearchKey(key: string) {
  * Gives the key of a path, or throws a 400 if it is not one. A note, a
  * ticket and a factor model take keys of the same form.
  */
-export function assertResearchKey(key: string) {
+export function parseResearchKey(key: string) {
   if (!isValidResearchKey(key)) {
     throw new BadRequestException(
       'The key has 1 to 64 letters, digits, dots, dashes or underscores and starts with a letter or a digit'

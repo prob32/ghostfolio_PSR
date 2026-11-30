@@ -128,7 +128,7 @@ export class PatFactorScoreDto {
   @IsOptional()
   @Max(0.05)
   @Min(0)
-  expenseRatio?: number;
+  expenseRatio?: number | null;
 
   @IsIn(PAT_FACTOR_FREQUENCIES)
   frequency: PatFactorFrequency;

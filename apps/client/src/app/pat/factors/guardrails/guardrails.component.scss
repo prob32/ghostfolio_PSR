@@ -1,7 +1,7 @@
 @use '../factors';
 
 :host {
-  @include factors.shared;
+  @include factors.utilities;
   @include factors.theme-variables;
 
   display: block;
@@ -13,14 +13,6 @@
     &:first-of-type {
       border-top: 0;
     }
-  }
-
-  .gf-pat-status-bad {
-    color: var(--gf-pat-status-bad);
-  }
-
-  .gf-pat-status-good {
-    color: var(--gf-pat-status-good);
   }
 
   .gf-pat-bullet {

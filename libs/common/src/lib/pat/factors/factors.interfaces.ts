@@ -37,8 +37,11 @@ export interface PatFactorScore {
   /** e.g. Developed ex-US value, for the funds which a plan considers */
   category?: string;
   dataSource: DataSource;
-  /** Annual expense ratio of a fund as a fraction, e.g. 0.0023 for 0.23% */
-  expenseRatio?: number;
+  /**
+   * Annual expense ratio of a fund as a fraction, e.g. 0.0023 for 0.23%;
+   * null or left out for a stock
+   */
+  expenseRatio?: number | null;
   frequency: PatFactorFrequency;
   loadings: PatFactorLoadings;
   name?: string;
