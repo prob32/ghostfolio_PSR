@@ -1,0 +1,44 @@
+// Fork (prob32/ghostfolio_PSR): colors of the Factors tab and of the impact
+// panel of a ticket. The three series keep their slot everywhere (Iron Gate,
+// your money, total); the values come from a palette checked for color
+// blindness in both themes. Status colors are only ever shown with a label.
+
+@mixin theme-variables {
+  --gf-pat-ink: rgba(var(--palette-foreground-text), 0.55);
+  --gf-pat-series-1: #257de0;
+  --gf-pat-series-2: #f47230;
+  --gf-pat-series-3: #00b894;
+  --gf-pat-status-good: #0a7d1b;
+  --gf-pat-status-bad: #c53030;
+  --gf-pat-track: rgba(var(--palette-foreground-text), 0.08);
+  --gf-pat-zero: rgba(var(--palette-foreground-text), 0.45);
+}
+
+@mixin theme-variables-dark {
+  --gf-pat-ink: rgba(var(--palette-foreground-text-dark), 0.55);
+  --gf-pat-series-1: #338ced;
+  --gf-pat-series-2: #e76624;
+  --gf-pat-series-3: #00a888;
+  --gf-pat-status-good: #0aac23;
+  --gf-pat-status-bad: #eb6263;
+  --gf-pat-track: rgba(var(--palette-foreground-text-dark), 0.1);
+  --gf-pat-zero: rgba(var(--palette-foreground-text-dark), 0.5);
+}
+
+@mixin series {
+  .gf-pat-series-0 {
+    background-color: var(--gf-pat-ink);
+  }
+
+  .gf-pat-series-1 {
+    background-color: var(--gf-pat-series-1);
+  }
+
+  .gf-pat-series-2 {
+    background-color: var(--gf-pat-series-2);
+  }
+
+  .gf-pat-series-3 {
+    background-color: var(--gf-pat-series-3);
+  }
+}

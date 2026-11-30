@@ -1,7 +1,8 @@
 /**
  * Fork (prob32/ghostfolio_PSR): one trade ticket of the Research tab, with
- * its orders, reasoning and sources. Pat approves or rejects a proposed
- * ticket here; an approved one leads to the instructions for Schwab.
+ * its orders, how they move the portfolio, its reasoning and sources. Pat
+ * approves or rejects a proposed ticket here; an approved one leads to the
+ * instructions for Schwab.
  */
 import type {
   PatTicketCitation,
@@ -36,6 +37,7 @@ import { RouterModule } from '@angular/router';
 import { MarkdownModule } from 'ngx-markdown';
 import { finalize } from 'rxjs';
 
+import { GfPatTicketImpactComponent } from '../../factors/ticket-impact/ticket-impact.component';
 import { PatNoteDialogParams } from '../note-dialog/interfaces';
 import { GfPatNoteDialogComponent } from '../note-dialog/note-dialog.component';
 import {
@@ -58,6 +60,7 @@ import { PatTicketDialogParams, PatTicketDialogResult } from './interfaces';
     GfActivityTypeComponent,
     GfDialogFooterComponent,
     GfDialogHeaderComponent,
+    GfPatTicketImpactComponent,
     MarkdownModule,
     MatButtonModule,
     MatDialogModule,

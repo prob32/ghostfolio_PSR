@@ -1,0 +1,212 @@
+<div class="container">
+  <div class="row">
+    <div class="col">
+      <h2 class="d-none d-sm-block h3 mb-3 text-center">Factors</h2>
+      <p>
+        How your portfolio leans on the five Fama-French factors, where the risk
+        sits and how the guardrails of your framework stand. Ghostfolio works it
+        out each time you open this tab, from today’s holdings and the fund
+        scores Claude publishes once a month. Iron Gate stays as it is; your
+        money is the lever.
+      </p>
+      @if (loadError()) {
+        <p class="text-danger">{{ loadError() }}</p>
+      }
+    </div>
+  </div>
+
+  @if (view() === undefined) {
+    @if (!loadError()) {
+      <ngx-skeleton-loader
+        animation="pulse"
+        [theme]="{ height: '12rem', width: '100%' }"
+      />
+    }
+  } @else {
+    @let data = view()!;
+
+    <div class="mb-3 row">
+      <div class="col">
+        <div class="align-items-center d-flex flex-wrap gf-pat-gap small">
+          <span class="text-body-secondary"
+            >Holdings of {{ data.computedAt | date: 'medium' }}
+            @if (data.model) {
+              · fund scores {{ data.model.key }} of
+              {{ data.model.asOf | date: 'mediumDate' }} (factor returns
+              {{ data.model.factorStart | date: 'MMM y' }} to
+              {{ data.model.factorEnd | date: 'MMM y' }},
+              {{ data.model.scoreCount }} symbols)
+            }
+          </span>
+          @if (data.model?.isStale) {
+            <span class="gf-pat-pill gf-pat-stale"
+              ><span aria-hidden="true">!</span> Fund scores are out of
+              date</span
+            >
+          }
+        </div>
+        @if (data.notices.length > 0) {
+          <ul class="gf-pat-notices mb-0 mt-2 small">
+            @for (notice of data.notices; track notice) {
+              <li>{{ notice }}</li>
+            }
+          </ul>
+        }
+      </div>
+    </div>
+
+    <div class="mb-2 row">
+      @for (tile of tiles(); track tile.id) {
+        <div class="col-6 col-lg-3 mb-3">
+          <div class="gf-pat-tile h-100">
+            <div class="small text-body-secondary">{{ tile.label }}</div>
+            <div class="gf-pat-tile-value">{{ tile.value }}</div>
+            <div class="gf-pat-tile-detail text-body-secondary">
+              {{ tile.detail }}
+            </div>
+          </div>
+        </div>
+      }
+    </div>
+
+    @if (hasExposure()) {
+      <div class="row">
+        <div class="col-lg-6 mb-4">
+          <mat-card appearance="outlined" class="h-100">
+            <mat-card-content>
+              <div class="align-items-center d-flex flex-wrap gf-pat-gap mb-1">
+                <h3 class="flex-grow-1 h5 mb-0">How the portfolio leans</h3>
+                <div class="mw-100 overflow-x-auto">
+                  <gf-toggle
+                    [defaultValue]="leanMode()"
+                    [options]="leanModeOptions"
+                    (valueChange)="onLeanModeChange($event)"
+                  />
+                </div>
+              </div>
+              <p class="small text-body-secondary">
+                @if (leanMode() === 'LEAN') {
+                  0 is the market. A bar to the right leans to the word on the
+                  right of its row, a bar to the left to the word on the left.
+                } @else {
+                  Each part’s lean times its share of the money. The bars of
+                  Iron Gate and your money add up to the total.
+                }
+              </p>
+              <gf-pat-bar-chart
+                [ariaLabel]="
+                  leanMode() === 'LEAN'
+                    ? 'Factor leans of each part'
+                    : 'What each part adds to the factor leans of the total'
+                "
+                [legend]="leanLegend()"
+                [rows]="leanRows()"
+              />
+              @if (leverText()) {
+                <p class="mb-0 mt-3 small">{{ leverText() }}</p>
+              }
+            </mat-card-content>
+          </mat-card>
+        </div>
+
+        <div class="col-lg-6 mb-4">
+          <mat-card appearance="outlined" class="h-100">
+            <mat-card-content>
+              <div class="align-items-center d-flex flex-wrap gf-pat-gap mb-1">
+                <h3 class="flex-grow-1 h5 mb-0">
+                  What drives the total’s lean
+                </h3>
+                <div class="mw-100 overflow-x-auto">
+                  <gf-toggle
+                    [defaultValue]="driverFactor()"
+                    [options]="driverFactorOptions"
+                    (valueChange)="onDriverFactorChange($event)"
+                  />
+                </div>
+              </div>
+              <p class="small text-body-secondary">
+                {{ driverDescription() }} Faint bars: the fund’s loading is not
+                clearly different from 0 (t under 2).
+              </p>
+              <gf-pat-bar-chart
+                ariaLabel="The holdings which drive the total’s lean most"
+                [legend]="driverLegend()"
+                [rows]="driverRows()"
+              />
+            </mat-card-content>
+          </mat-card>
+        </div>
+      </div>
+    }
+
+    <div class="row">
+      <div class="col-lg-6 mb-4">
+        <mat-card appearance="outlined" class="h-100">
+          <mat-card-content>
+            <h3 class="h5 mb-1">Money and risk</h3>
+            @if (data.risk) {
+              <p class="small text-body-secondary">
+                The grey bar is the share of the money, the colored bar the
+                share of the swings. A holding whose risk bar is longer adds
+                more risk than its size.
+              </p>
+              <gf-pat-bar-chart
+                ariaLabel="Share of the money and share of the risk"
+                mode="share"
+                [legend]="riskLegend()"
+                [rows]="riskRows()"
+              />
+              @if (riskSummary()) {
+                <p class="mb-0 mt-3 small">{{ riskSummary() }}</p>
+              }
+            } @else {
+              <p class="mb-0 text-body-secondary">
+                The fund scores have no covariance yet, so the risk is not
+                shown.
+              </p>
+            }
+          </mat-card-content>
+        </mat-card>
+      </div>
+
+      <div class="col-lg-6 mb-4">
+        <mat-card appearance="outlined" class="h-100">
+          <mat-card-content>
+            <h3 class="h5 mb-1">Guardrails</h3>
+            @if (guardrailRows().length > 0) {
+              <p class="small text-body-secondary">
+                The limits and goals of your strategy framework, measured on
+                today’s holdings.
+              </p>
+              <gf-pat-guardrails [rows]="guardrailRows()" />
+            } @else {
+              <p class="mb-0 text-body-secondary">
+                The fund scores set no guardrails yet.
+              </p>
+            }
+          </mat-card-content>
+        </mat-card>
+      </div>
+    </div>
+
+    <div class="row">
+      <div class="col">
+        <p class="small text-body-secondary">
+          Each trade ticket in
+          <a [routerLink]="researchLink">Research</a> shows how its orders would
+          move these numbers before you approve it.
+        </p>
+        @if (data.model) {
+          <p class="gf-pat-method text-body-secondary">
+            Method: {{ data.model.method }} · Source: {{ data.model.source }}
+            @if (data.risk) {
+              · Risk: {{ data.risk.method }}
+            }
+            · Analysis against your framework, not licensed advice; you place
+            every trade.
+          </p>
+        }
+      </div>
+    </div>
+  }
+</div>

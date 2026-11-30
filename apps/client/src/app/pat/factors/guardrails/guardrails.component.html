@@ -1,0 +1,72 @@
+<div
+  class="d-flex flex-wrap gf-pat-gap gf-pat-key mb-2 small text-body-secondary"
+>
+  <span class="align-items-center d-inline-flex"
+    ><span aria-hidden="true" class="gf-pat-key-bar me-1"></span>Now</span
+  >
+  <span class="align-items-center d-inline-flex"
+    ><span aria-hidden="true" class="gf-pat-key-target me-1"></span>Target</span
+  >
+  <span class="align-items-center d-inline-flex"
+    ><span aria-hidden="true" class="gf-pat-key-baseline me-1"></span>When
+    set</span
+  >
+</div>
+
+@for (row of rows(); track row.id) {
+  <div class="gf-pat-guardrail">
+    <div class="align-items-center d-flex flex-wrap gf-pat-gap">
+      <span class="flex-grow-1 fw-bold">{{ row.label }}</span>
+      <span
+        class="gf-pat-status small"
+        [class.gf-pat-status-bad]="row.status === 'MISSED'"
+        [class.gf-pat-status-good]="row.status === 'MET'"
+        ><span aria-hidden="true">{{
+          row.status === 'MET' ? '✓' : row.status === 'MISSED' ? '!' : '?'
+        }}</span>
+        {{ row.statusText }}</span
+      >
+    </div>
+    <div class="small">
+      <span class="fw-bold">{{ row.valueText }}</span>
+      @if (row.detail) {
+        <span> ({{ row.detail }})</span>
+      }
+      <span class="text-body-secondary"> · target {{ row.targetText }}</span>
+      @if (row.baselineText) {
+        <span class="text-body-secondary"> · was {{ row.baselineText }}</span>
+      }
+    </div>
+    <div
+      class="gf-pat-bullet"
+      tabindex="0"
+      [attr.aria-label]="
+        row.label + ': ' + row.valueText + ', target ' + row.targetText
+      "
+      [matTooltip]="row.source"
+    >
+      @if (row.valuePosition !== null) {
+        <div
+          class="gf-pat-bullet-value"
+          [style.width.%]="row.valuePosition"
+        ></div>
+      }
+      <div
+        class="gf-pat-bullet-target"
+        [style.left.%]="row.targetPosition"
+      ></div>
+      @if (row.baselinePosition !== null) {
+        <div
+          class="gf-pat-bullet-baseline"
+          [style.left.%]="row.baselinePosition"
+        ></div>
+      }
+    </div>
+    <div class="gf-pat-source text-body-secondary">
+      {{ row.source }}
+      @if (row.coverageText) {
+        · {{ row.coverageText }}
+      }
+    </div>
+  </div>
+}

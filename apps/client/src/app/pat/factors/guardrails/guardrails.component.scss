@@ -1,0 +1,113 @@
+@use '../factors';
+
+:host {
+  @include factors.theme-variables;
+
+  display: block;
+
+  .gf-pat-gap {
+    gap: 0.25rem 1rem;
+  }
+
+  .gf-pat-guardrail {
+    border-top: 1px solid var(--gf-pat-track);
+    padding: 0.625rem 0;
+
+    &:first-of-type {
+      border-top: 0;
+    }
+  }
+
+  .gf-pat-status {
+    border: 1px solid currentColor;
+    border-radius: 1rem;
+    padding: 0 0.5rem;
+    white-space: nowrap;
+  }
+
+  .gf-pat-status-bad {
+    color: var(--gf-pat-status-bad);
+  }
+
+  .gf-pat-status-good {
+    color: var(--gf-pat-status-good);
+  }
+
+  .gf-pat-bullet {
+    background-color: var(--gf-pat-track);
+    border-radius: 4px;
+    height: 0.75rem;
+    margin: 0.375rem 0 0.25rem;
+    outline-offset: 2px;
+    position: relative;
+  }
+
+  .gf-pat-bullet-value,
+  .gf-pat-key-bar {
+    background-color: var(--gf-pat-ink);
+    border-radius: 4px;
+  }
+
+  .gf-pat-bullet-value {
+    bottom: 2px;
+    left: 0;
+    min-width: 2px;
+    position: absolute;
+    top: 2px;
+  }
+
+  .gf-pat-bullet-target,
+  .gf-pat-key-target {
+    background-color: var(--gf-pat-zero);
+    width: 3px;
+  }
+
+  .gf-pat-bullet-target {
+    bottom: -3px;
+    margin-left: -1px;
+    position: absolute;
+    top: -3px;
+  }
+
+  .gf-pat-bullet-baseline,
+  .gf-pat-key-baseline {
+    border: 2px solid var(--gf-pat-zero);
+    border-radius: 50%;
+    height: 0.625rem;
+    width: 0.625rem;
+  }
+
+  .gf-pat-bullet-baseline {
+    background-color: var(--light-background);
+    margin-left: -0.3125rem;
+    position: absolute;
+    top: 0.0625rem;
+  }
+
+  .gf-pat-key-bar {
+    display: inline-block;
+    height: 0.5rem;
+    width: 1rem;
+  }
+
+  .gf-pat-key-target {
+    display: inline-block;
+    height: 0.75rem;
+  }
+
+  .gf-pat-key-baseline {
+    display: inline-block;
+  }
+
+  .gf-pat-source {
+    font-size: 0.75rem;
+  }
+}
+
+:host-context(.theme-dark) {
+  @include factors.theme-variables-dark;
+
+  .gf-pat-bullet-baseline {
+    background-color: var(--dark-background);
+  }
+}

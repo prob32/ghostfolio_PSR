@@ -91,6 +91,15 @@
     }
   </div>
 
+  @if (ticket().status === 'PROPOSED' || ticket().status === 'APPROVED') {
+    <h3 class="h6">Before and after</h3>
+    <gf-pat-ticket-impact
+      class="mb-4"
+      [ticketKey]="ticket().key"
+      [ticketRevision]="ticket().revision"
+    />
+  }
+
   <h3 class="h6">Reasoning</h3>
   <markdown class="d-block gf-pat-markdown mb-4" [data]="ticket().reasoning" />
 

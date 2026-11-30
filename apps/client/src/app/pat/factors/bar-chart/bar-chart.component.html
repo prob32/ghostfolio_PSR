@@ -1,0 +1,60 @@
+@if (legend().length > 1) {
+  <div class="d-flex flex-wrap gf-pat-gap gf-pat-legend mb-2 small">
+    @for (item of legend(); track item.label) {
+      <span class="align-items-center d-inline-flex">
+        <span
+          aria-hidden="true"
+          class="gf-pat-swatch me-1"
+          [class]="'gf-pat-series-' + item.series"
+        ></span
+        >{{ item.label }}
+      </span>
+    }
+  </div>
+}
+
+<div role="list" [attr.aria-label]="ariaLabel()">
+  @for (row of layout().rows; track row.id) {
+    <div class="gf-pat-bar-row" role="listitem">
+      <div class="gf-pat-bar-label">
+        <div class="text-truncate">{{ row.label }}</div>
+        @if (row.sublabel) {
+          <div class="gf-pat-bar-sublabel text-body-secondary">
+            {{ row.sublabel }}
+          </div>
+        }
+      </div>
+      <div class="gf-pat-bar-plot">
+        <div
+          aria-hidden="true"
+          class="gf-pat-zero"
+          [style.left.%]="layout().zero"
+        ></div>
+        @for (bar of row.bars; track $index) {
+          <div
+            class="gf-pat-bar-track"
+            matTooltipPosition="above"
+            tabindex="0"
+            [attr.aria-label]="bar.tooltip"
+            [matTooltip]="bar.tooltip"
+          >
+            <div
+              class="gf-pat-bar"
+              [class.gf-pat-weak]="bar.weak"
+              [class]="'gf-pat-series-' + bar.series"
+              [style.left.%]="bar.left"
+              [style.width.%]="bar.width"
+            ></div>
+            <span
+              class="gf-pat-bar-value"
+              [class.text-end]="bar.labelRight !== null"
+              [style.left.%]="bar.labelLeft"
+              [style.right.%]="bar.labelRight"
+              >{{ bar.label }}</span
+            >
+          </div>
+        }
+      </div>
+    </div>
+  }
+</div>
