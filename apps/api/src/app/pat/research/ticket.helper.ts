@@ -50,7 +50,7 @@ function isOneOf<T extends string>(values: readonly T[], value: unknown) {
  * The decimals which the Schwab instructions show exactly: shares to 3
  * places, money to 2 and a limit price to 4. More would be rounded on the
  * order ticket, which could sell more shares or buy at a higher limit than
- * Pat approved.
+ * Pat approved. An ALL leg names no count: its step gives every share held.
  */
 const MAX_DECIMALS = { AMOUNT: 2, LIMIT_PRICE: 4, SHARES: 3 } as const;
 

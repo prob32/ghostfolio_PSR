@@ -81,8 +81,8 @@ const TYPED_HELD_SHARES = new Intl.NumberFormat('en-US', {
 });
 
 /** How to sell a whole position, so that no fraction of a share stays behind */
-const SELL_ALL_AT_SCHWAB =
-  'At Schwab, choose to sell all shares if the order ticket offers that choice. Otherwise type the full count.';
+const SELL_ALL_ON_TICKET =
+  'On the order ticket, choose to sell all shares if it offers that choice. Otherwise type the full count which Schwab shows, fractions included.';
 
 /** Rounds down, never up, so that a sale never asks for more than is held */
 function roundDown(value: number, decimals: number) {
@@ -107,7 +107,7 @@ export function getOrderSteps({
   quotes: Map<string, PatQuote>;
 }): PatOrderStep[] {
   const shares = new Intl.NumberFormat(locale, { maximumFractionDigits: 3 });
-  const heldShares = new Intl.NumberFormat(locale, {
+  const positionShares = new Intl.NumberFormat(locale, {
     maximumFractionDigits: HELD_SHARES_DECIMALS
   });
   const percent = new Intl.NumberFormat(locale, {
@@ -151,12 +151,11 @@ export function getOrderSteps({
     switch (leg.sizing.type) {
       case 'ALL':
         if (unknownHolding) {
-          detail = `Sell all shares. ${unknownHolding} ${SELL_ALL_AT_SCHWAB}`;
+          detail = `${unknownHolding} ${SELL_ALL_ON_TICKET}`;
         } else if (heldCount > 0) {
-          // The full count, never truncated: a count cut to 3 decimals would
-          // leave a stub of up to 0.0009 shares and keep the position open
+          // Every share, so that no stub keeps the position open
           quantity = TYPED_HELD_SHARES.format(heldCount);
-          detail = `All ${heldShares.format(heldCount)} shares which Ghostfolio shows in this account. Check that Schwab shows the same count. ${SELL_ALL_AT_SCHWAB}`;
+          detail = `All ${positionShares.format(heldCount)} shares which Ghostfolio shows in this account. If Schwab shows a different count, go by Schwab's. ${SELL_ALL_ON_TICKET}`;
         } else {
           detail =
             'Ghostfolio shows no shares in this account. Check the position at Schwab before you sell.';

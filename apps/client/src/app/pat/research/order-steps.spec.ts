@@ -69,11 +69,12 @@ describe('getOrderSteps', () => {
       timing: 'Day only'
     });
     expect(step.detail).toContain('All 12.3456 shares');
+    expect(step.detail).toContain("go by Schwab's");
     expect(step.detail).toContain('choose to sell all shares');
   });
 
   it('drops only the error of floating point from all shares', () => {
-    const quantities = [0.7 + 0.1, 0.1 + 0.2, 1.0001 + 2.0002, 500];
+    const quantities = [0.7 + 0.1, 0.1 + 0.2, 1.0001 + 2.0002, 0.123456, 500];
 
     expect(
       quantities.map((quantity) => {
@@ -81,7 +82,7 @@ describe('getOrderSteps', () => {
           positions: [[getPositionKey(SELL_ALL), { quantity }]]
         })[0].quantity;
       })
-    ).toEqual(['0.8', '0.3', '3.0003', '500']);
+    ).toEqual(['0.8', '0.3', '3.0003', '0.123456', '500']);
   });
 
   it('formats what to type for a US broker in any locale', () => {
@@ -129,6 +130,7 @@ describe('getOrderSteps', () => {
     expect(unreadable.detail).toContain('choose to sell all shares');
     expect(withheld).toMatchObject({ quantity: null });
     expect(withheld.detail).toContain('did not give the share count');
+    expect(withheld.detail).toContain('choose to sell all shares');
   });
 
   it('rounds a share of the position down to whole shares', () => {
