@@ -68,6 +68,22 @@ const TYPED_SHARES = new Intl.NumberFormat('en-US', {
   useGrouping: false
 });
 
+/**
+ * Decimals of a whole position. Ghostfolio books Schwab's share counts to 4
+ * decimals, so rounding to 6 drops only the error of floating point (e.g.
+ * 0.7 + 0.1 = 0.7999999999999999) and keeps every decimal which Schwab reports.
+ */
+const HELD_SHARES_DECIMALS = 6;
+
+const TYPED_HELD_SHARES = new Intl.NumberFormat('en-US', {
+  maximumFractionDigits: HELD_SHARES_DECIMALS,
+  useGrouping: false
+});
+
+/** How to sell a whole position, so that no fraction of a share stays behind */
+const SELL_ALL_ON_TICKET =
+  'On the order ticket, choose to sell all shares if it offers that choice. Otherwise type the full count which Schwab shows, fractions included.';
+
 /** Rounds down, never up, so that a sale never asks for more than is held */
 function roundDown(value: number, decimals: number) {
   const factor = 10 ** decimals;
@@ -91,6 +107,9 @@ export function getOrderSteps({
   quotes: Map<string, PatQuote>;
 }): PatOrderStep[] {
   const shares = new Intl.NumberFormat(locale, { maximumFractionDigits: 3 });
+  const positionShares = new Intl.NumberFormat(locale, {
+    maximumFractionDigits: HELD_SHARES_DECIMALS
+  });
   const percent = new Intl.NumberFormat(locale, {
     maximumFractionDigits: 2,
     style: 'percent'
@@ -132,10 +151,11 @@ export function getOrderSteps({
     switch (leg.sizing.type) {
       case 'ALL':
         if (unknownHolding) {
-          detail = `Sell all shares. ${unknownHolding}`;
+          detail = `${unknownHolding} ${SELL_ALL_ON_TICKET}`;
         } else if (heldCount > 0) {
-          quantity = TYPED_SHARES.format(roundDown(heldCount, 3));
-          detail = `All ${shares.format(roundDown(heldCount, 3))} shares which Ghostfolio shows in this account. Check the position at Schwab and sell all of it.`;
+          // Every share, so that no stub keeps the position open
+          quantity = TYPED_HELD_SHARES.format(heldCount);
+          detail = `All ${positionShares.format(heldCount)} shares which Ghostfolio shows in this account. If Schwab shows a different count, go by Schwab's. ${SELL_ALL_ON_TICKET}`;
         } else {
           detail =
             'Ghostfolio shows no shares in this account. Check the position at Schwab before you sell.';
