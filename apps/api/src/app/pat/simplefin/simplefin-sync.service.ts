@@ -1132,8 +1132,10 @@ export class SimplefinSyncService implements OnApplicationBootstrap {
 
   /**
    * Symbols which a trade ticket sells in full in the Ghostfolio account, of
-   * the tickets which Pat placed in the TRADE_MATCH_WINDOW_IN_DAYS before the
-   * day of the balance, the days in which a trade of the sync can lie
+   * the tickets which Pat marked as placed since TRADE_MATCH_WINDOW_IN_DAYS
+   * before the day of the balance, the days in which a trade of the sync can
+   * lie. A ticket marked as placed after the balance counts too, so that a
+   * balance which lags behind does not hold back the account.
    */
   private async findTicketSaleSymbols({
     accountId,

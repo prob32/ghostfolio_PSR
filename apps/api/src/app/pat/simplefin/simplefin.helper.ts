@@ -616,17 +616,17 @@ export function isSuspiciousLiquidation({
 
   const heldSymbolsWithoutTicket = heldSymbols.filter((symbol) => {
     return !ticketSaleSymbols.has(symbol);
-  }).length;
+  });
 
-  if (heldSymbolsWithoutTicket === 0) {
+  if (heldSymbolsWithoutTicket.length === 0) {
     return false;
   }
 
   const fullSales = adjustments.filter((adjustment) => {
     return isFullSale(adjustment) && !ticketSaleSymbols.has(adjustment.symbol);
-  }).length;
+  });
 
-  return fullSales / heldSymbolsWithoutTicket > 0.5;
+  return fullSales.length / heldSymbolsWithoutTicket.length > 0.5;
 }
 
 /**

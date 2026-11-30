@@ -437,9 +437,14 @@ describe('SimplefinSyncService', () => {
           tickets: [ticket()]
         });
 
+      // Tickets marked as placed since 10 days before the day of the balance
       expect(prismaService.patTradeTicket.findMany).toHaveBeenCalledWith(
         expect.objectContaining({
-          where: expect.objectContaining({ status: 'PLACED', userId: 'user' })
+          where: {
+            placedAt: { gte: new Date('2023-11-04T00:00:00Z') },
+            status: 'PLACED',
+            userId: 'user'
+          }
         })
       );
       expect(summary.suspiciousLiquidation).toBe(false);

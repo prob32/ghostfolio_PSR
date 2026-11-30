@@ -114,16 +114,27 @@ account the summary then shows one of these fields set, or an `error`:
 | `suspiciousLiquidation` | Most positions vanished at once; the whole account is held back              |
 | `symbolsFailed`         | Symbols Ghostfolio refused to import; tried again on the next sync           |
 
-"Most" means more than half of the held symbols, sold in full in one sync.
-A sale which Pat placed with a trade ticket (see [Research tab](#research-tab))
-does not count: a SELL leg of all shares of a symbol in that account, of a
-ticket marked as placed in the 10 days before the balance, makes the sale in
-full of that symbol a trade, and `fullSalesByTicket` counts these. The test
-then asks whether most of the other held symbols vanished, or the only other
-one. A switch of funds which sells most of an account is thus booked on the
-first sync after its ticket is marked as placed. An approved ticket does not
-count, as its orders may not be in yet; until it is marked as placed, or its
-trades are booked by hand, the account is held back.
+"Most" means more than half of the held symbols, sold in full in one sync,
+in an account which holds 2 symbols or more. A sale which Pat placed with a
+trade ticket (see [Research tab](#research-tab)) does not count: a SELL leg of
+all shares of a symbol in that account, of a ticket marked as placed since 10
+days before the day of the balance, makes the sale in full of that symbol a
+trade, and `fullSalesByTicket` counts these. The test then asks whether most
+of the other held symbols vanished, or the only other one. A switch of funds
+which sells most of an account is thus booked on the first sync after its
+ticket is marked as placed. Limits of this rule:
+
+- An approved ticket does not count, as its orders may not be in yet. Until
+  it is marked as placed, the account is held back.
+- A ticket marked as placed more than 10 days after its trades still releases
+  them, but the sync then dates and prices them by the balance, as it no
+  longer finds their transactions.
+- A GTC order which fills more than 10 days after its ticket was marked as
+  placed is held back; book it by hand.
+- In those 10 days, the sync cannot tell an order which did not fill from a
+  sale if SimpleFIN leaves its symbol out for a day. Schwab names only the
+  security in the sale's transaction, and once the holding is gone the sync
+  cannot tie it to a symbol, so the release cannot wait for the transaction.
 
 Schwab names only the security in a transaction, without a word such as
 dividend or buy, and without the symbol. The sync finds the symbol by the name
