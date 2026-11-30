@@ -12,16 +12,13 @@ import {
   ChangeDetectionStrategy,
   Component,
   computed,
-  DestroyRef,
-  effect,
   inject,
   input,
-  signal,
-  untracked
+  signal
 } from '@angular/core';
-import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
+import { takeUntilDestroyed, toObservable } from '@angular/core/rxjs-interop';
 import { NgxSkeletonLoaderModule } from 'ngx-skeleton-loader';
-import { Subscription } from 'rxjs';
+import { catchError, EMPTY, switchMap, tap } from 'rxjs';
 
 import { getPatErrorMessage } from '../../research/pat-research.service';
 import { GfPatBarChartComponent } from '../bar-chart/bar-chart.component';
@@ -71,39 +68,34 @@ export class GfPatTicketImpactComponent {
     return impact ? getImpactRows(impact) : [];
   });
 
-  private readonly destroyRef = inject(DestroyRef);
   private readonly patFactorsService = inject(PatFactorsService);
-  private subscription?: Subscription;
 
   public constructor() {
     // Works the impact out again when the dialog shows another ticket or
-    // revision
-    effect(() => {
-      const key = this.ticketKey();
+    // revision; switchMap drops the answer of the one before
+    toObservable(
+      computed(() => {
+        return { key: this.ticketKey(), revision: this.ticketRevision() };
+      })
+    )
+      .pipe(
+        tap(() => {
+          this.error.set(undefined);
+          this.impact.set(undefined);
+        }),
+        switchMap(({ key }) => {
+          return this.patFactorsService.fetchTicketImpact(key).pipe(
+            catchError((error: HttpErrorResponse) => {
+              this.error.set(getPatErrorMessage(error));
 
-      this.ticketRevision();
-
-      untracked(() => {
-        this.load(key);
-      });
-    });
-  }
-
-  private load(key: string) {
-    this.subscription?.unsubscribe();
-    this.error.set(undefined);
-    this.impact.set(undefined);
-
-    this.subscription = this.patFactorsService
-      .fetchTicketImpact(key)
-      .pipe(takeUntilDestroyed(this.destroyRef))
-      .subscribe({
-        error: (error: HttpErrorResponse) => {
-          this.error.set(getPatErrorMessage(error));
-        },
-        next: (impact) => {
-          this.impact.set(impact);
-        }
+              return EMPTY;
+            })
+          );
+        }),
+        takeUntilDestroyed()
+      )
+      .subscribe((impact) => {
+        this.impact.set(impact);
       });
   }
 }

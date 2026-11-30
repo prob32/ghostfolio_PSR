@@ -1,9 +1,9 @@
 @use '../factors';
 
 :host {
-  @include factors.theme-variables;
-  @include factors.layout;
   @include factors.series;
+  @include factors.shared;
+  @include factors.theme-variables;
 
   display: block;
 

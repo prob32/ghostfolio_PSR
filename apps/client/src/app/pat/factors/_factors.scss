@@ -27,7 +27,7 @@
 
 // Shared by the parts of the tab: a gap for legends and keys, wider than
 // the .gf-pat-gap of the research styles, and a pill around a short status
-@mixin layout {
+@mixin shared {
   .gf-pat-gap-wide {
     gap: 0.25rem 1rem;
   }

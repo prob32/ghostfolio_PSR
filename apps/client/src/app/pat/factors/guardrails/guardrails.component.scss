@@ -1,7 +1,7 @@
 @use '../factors';
 
 :host {
-  @include factors.layout;
+  @include factors.shared;
   @include factors.theme-variables;
 
   display: block;

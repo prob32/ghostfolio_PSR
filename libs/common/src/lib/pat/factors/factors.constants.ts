@@ -25,7 +25,7 @@ export const PAT_FACTOR_FREQUENCIES = ['DAILY', 'WEEKLY', 'MONTHLY'] as const;
  */
 export const PAT_FACTOR_HOLDING_BLOCKS = ['IRON_GATE', 'OWN'] as const;
 
-/** The parts of the portfolio and TOTAL, both of them */
+/** The parts which hold money, then TOTAL, which is both of them */
 export const PAT_FACTOR_BLOCKS = [
   ...PAT_FACTOR_HOLDING_BLOCKS,
   'TOTAL'

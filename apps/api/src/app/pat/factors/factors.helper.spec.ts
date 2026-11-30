@@ -302,6 +302,15 @@ describe('buildFactorView', () => {
             target: 2
           },
           {
+            comparison: 'AT_LEAST',
+            id: 'sector-goal',
+            label: 'Every sector at least half the S&P 500',
+            metric: 'SECTOR_VS_BENCHMARK',
+            scope: 'OWN',
+            source: 'framework',
+            target: 0.5
+          },
+          {
             comparison: 'AT_MOST',
             id: 'fee',
             label: 'Fee',
@@ -341,9 +350,81 @@ describe('buildFactorView', () => {
       status: 'MISSED'
     });
     expect(byId.sector.value).toBeCloseTo(0.5 / 0.04);
+    // A goal without a sector reads the sector furthest below its weight
+    expect(byId['sector-goal']).toMatchObject({
+      sector: 'Healthcare',
+      status: 'MET'
+    });
+    expect(byId['sector-goal'].value).toBeCloseTo(0.5 / 0.1);
     expect(byId.fee.value).toBeCloseTo(0.003);
     expect(byId.fee.status).toBe('MISSED');
     expect(byId.fee.scope).toBe('OWN');
+  });
+});
+
+describe('guardrail edge cases', () => {
+  const guardrails: PatFactorModelPayload['guardrails'] = [
+    {
+      comparison: 'AT_MOST',
+      id: 'largest',
+      label: 'Largest name',
+      metric: 'LARGEST_POSITION',
+      source: 'framework',
+      target: 0.1
+    },
+    {
+      comparison: 'AT_MOST',
+      id: 'sector',
+      label: 'No sector over 2x',
+      metric: 'SECTOR_VS_BENCHMARK',
+      source: 'framework',
+      target: 2
+    }
+  ];
+  const benchmark = {
+    label: 'S&P 500',
+    sectors: [{ name: 'Technology', weight: 0.3 }]
+  };
+
+  it('names no sector when no holding has sectors', () => {
+    const view = buildFactorView({
+      computedAt: NOW,
+      ironGateConfigured: true,
+      model: model({ benchmark, guardrails }),
+      positions: [position('AAA', 'IRON_GATE', 100, { sectors: [] })]
+    });
+
+    expect(view.guardrails[1]).toMatchObject({
+      coverage: 0,
+      status: 'NO_DATA',
+      value: null
+    });
+    expect(view.guardrails[1].sector).toBeUndefined();
+  });
+
+  it('counts a stock as a single name even with a null fee', () => {
+    const { payload, summary } = model({ benchmark, guardrails });
+
+    // e.g. a None which a Python publisher writes for a stock
+    payload.scores[0].expenseRatio = null as unknown as number;
+
+    const view = buildFactorView({
+      computedAt: NOW,
+      ironGateConfigured: true,
+      model: { payload, summary },
+      positions: [
+        position('AAA', 'IRON_GATE', 300),
+        position('BBB', 'IRON_GATE', 700, {
+          sectors: [{ name: 'Information Technology', weight: 1 }]
+        })
+      ]
+    });
+
+    expect(view.guardrails[0]).toMatchObject({ largestSymbol: 'BBB' });
+    // A sector which the benchmark does not weigh is named, not dropped quietly
+    expect(view.notices).toContain(
+      'The benchmark has no weight for Information Technology, so the sector guardrails leave it out.'
+    );
   });
 });
 
@@ -465,6 +546,60 @@ describe('applyValueChanges', () => {
     ]);
     expect(positions.find(({ symbol }) => symbol === 'USD').value).toBe(0);
     expect(positions.find(({ symbol }) => symbol === 'FUND').value).toBe(600);
+  });
+
+  it('pays a buy from a sale of a cash-like fund in the same account', () => {
+    const { notices, positions } = applyValueChanges({
+      cashByAccount: new Map([['individual', 150]]),
+      changes: [
+        {
+          accountId: 'individual',
+          block: 'OWN',
+          dataSource: DataSource.YAHOO,
+          symbol: 'SWVXX',
+          value: -50
+        },
+        {
+          accountId: 'individual',
+          block: 'OWN',
+          dataSource: DataSource.YAHOO,
+          symbol: 'FUND',
+          value: 180
+        }
+      ],
+      positions: POSITIONS
+    });
+
+    expect(notices).toEqual([]);
+    expect(positions.find(({ symbol }) => symbol === 'SWVXX').value).toBe(0);
+    expect(positions.find(({ symbol }) => symbol === 'USD').value).toBe(20);
+  });
+
+  it('does not pay a buy from a sale in another account', () => {
+    const { notices } = applyValueChanges({
+      cashByAccount: new Map([['individual', 0]]),
+      changes: [
+        {
+          accountId: 'ira',
+          block: 'OWN',
+          dataSource: DataSource.YAHOO,
+          symbol: 'FUND',
+          value: -100
+        },
+        {
+          accountId: 'individual',
+          block: 'OWN',
+          dataSource: DataSource.YAHOO,
+          symbol: 'NEW',
+          value: 100
+        }
+      ],
+      positions: POSITIONS
+    });
+
+    expect(notices).toEqual([
+      'The buys of NEW cost more than the cash of their account; the after view assumes new money for the difference.'
+    ]);
   });
 
   it('pays a buy from the cash of its own account only', () => {

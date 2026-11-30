@@ -188,6 +188,10 @@ const LOADING_CHANGE: ChangeFormat = { digits: 2, scale: 1, unit: '' };
 
 const SHARE_CHANGE: ChangeFormat = { digits: 1, scale: 100, unit: ' pts' };
 
+const formatPercent = (value: number) => {
+  return formatShare(value);
+};
+
 /** How each metric of a guardrail reads, in one place */
 const GUARDRAIL_FORMATS: Record<
   PatGuardrailMetric,
@@ -195,6 +199,8 @@ const GUARDRAIL_FORMATS: Record<
     change: ChangeFormat;
     detail?: (guardrail: PatGuardrailView) => string | null;
     format: (value: number) => string;
+    /** Names what was measured when it can differ before and after */
+    subject?: (guardrail: PatGuardrailView) => string | undefined;
   }
 > = {
   EXPENSE_RATIO: {
@@ -203,29 +209,23 @@ const GUARDRAIL_FORMATS: Record<
       return formatShare(value, 2);
     }
   },
-  GROUP_SHARE: {
-    change: SHARE_CHANGE,
-    format: (value) => {
-      return formatShare(value);
-    }
-  },
+  GROUP_SHARE: { change: SHARE_CHANGE, format: formatPercent },
   LARGEST_POSITION: {
     change: SHARE_CHANGE,
     detail: ({ largestSymbol }) => {
       return largestSymbol ?? null;
     },
-    format: (value) => {
-      return formatShare(value);
+    format: formatPercent,
+    subject: ({ largestSymbol }) => {
+      return largestSymbol;
     }
   },
-  NON_US_SHARE: {
-    change: SHARE_CHANGE,
-    format: (value) => {
-      return formatShare(value);
-    }
-  },
+  NON_US_SHARE: { change: SHARE_CHANGE, format: formatPercent },
   SECTOR_VS_BENCHMARK: {
     change: { digits: 2, scale: 1, unit: 'x' },
+    subject: ({ sector }) => {
+      return sector;
+    },
     detail: ({ benchmarkShare, sector, sectorShare }) => {
       return sectorShare === undefined || benchmarkShare === undefined
         ? null
@@ -743,9 +743,22 @@ export function getImpactRows(impact: PatTicketImpact): PatImpactRow[] {
         ? null
         : valueAfter - guardrail.value;
 
+    // e.g. the sector which a limit reads can change with the orders
+    const { subject } = GUARDRAIL_FORMATS[guardrail.metric];
+    const subjectBefore = subject?.(guardrail);
+    const subjectAfter = after ? subject?.(after) : undefined;
+    const named = (text: string, name: string | undefined) => {
+      return subjectBefore !== subjectAfter && name
+        ? `${text} (${name})`
+        : text;
+    };
+
     rows.push({
-      after: formatGuardrailValue(guardrail, valueAfter),
-      before: formatGuardrailValue(guardrail, guardrail.value),
+      after: named(formatGuardrailValue(guardrail, valueAfter), subjectAfter),
+      before: named(
+        formatGuardrailValue(guardrail, guardrail.value),
+        subjectBefore
+      ),
       change: formatChange(delta, GUARDRAIL_FORMATS[guardrail.metric].change),
       direction:
         delta === null || Math.abs(delta) < 1e-9

@@ -14,7 +14,6 @@ import { permissions } from '@ghostfolio/common/permissions';
 import type { RequestWithUser } from '@ghostfolio/common/types';
 
 import {
-  BadRequestException,
   Body,
   Controller,
   Get,
@@ -28,7 +27,7 @@ import { REQUEST } from '@nestjs/core';
 import { AuthGuard } from '@nestjs/passport';
 import { getReasonPhrase, StatusCodes } from 'http-status-codes';
 
-import { isValidResearchKey } from '../research/research.helper';
+import { assertResearchKey } from '../research/research.helper';
 import { UpsertPatFactorModelDto } from './factors.dto';
 import { getFactorModelProblems } from './factors.helper';
 import { PatFactorsService } from './factors.service';
@@ -63,7 +62,7 @@ export class PatFactorsController {
   @HasPermission(permissions.accessAdminControl)
   @UseGuards(AuthGuard('jwt'), HasPermissionGuard)
   public async getModel(@Param('key') key: string) {
-    this.assertKey(key);
+    assertResearchKey(key);
 
     const model = await this.patFactorsService.getModel({
       key,
@@ -88,7 +87,7 @@ export class PatFactorsController {
     @Body() data: UpsertPatFactorModelDto,
     @Param('key') key: string
   ) {
-    this.assertKey(key);
+    assertResearchKey(key);
 
     const problems = getFactorModelProblems(data as PatFactorModelPayload);
 
@@ -111,7 +110,7 @@ export class PatFactorsController {
   @HasPermission(permissions.accessAdminControl)
   @UseGuards(AuthGuard('jwt'), HasPermissionGuard)
   public async getTicketImpact(@Param('key') key: string) {
-    this.assertKey(key);
+    assertResearchKey(key);
 
     const impact = await this.patFactorsService.getTicketImpact({
       key,
@@ -128,14 +127,5 @@ export class PatFactorsController {
     }
 
     return impact;
-  }
-
-  /** A model and a ticket take a key of the same form as a note */
-  private assertKey(key: string) {
-    if (!isValidResearchKey(key)) {
-      throw new BadRequestException(
-        'The key has 1 to 64 letters, digits, dots, dashes or underscores and starts with a letter or a digit'
-      );
-    }
   }
 }

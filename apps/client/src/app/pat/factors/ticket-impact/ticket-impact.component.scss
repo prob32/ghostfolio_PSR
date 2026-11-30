@@ -25,16 +25,16 @@
     }
   }
 
-  .gf-pat-away {
-    color: var(--gf-pat-status-bad);
+  .gf-pat-better {
+    color: var(--gf-pat-status-good);
   }
 
   .gf-pat-direction {
     font-size: 0.75rem;
   }
 
-  .gf-pat-toward {
-    color: var(--gf-pat-status-good);
+  .gf-pat-worse {
+    color: var(--gf-pat-status-bad);
   }
 }
 

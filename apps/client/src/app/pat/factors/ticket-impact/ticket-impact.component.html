@@ -52,8 +52,8 @@
             <td class="px-1 text-end text-nowrap">{{ row.after }}</td>
             <td
               class="px-1 text-end text-nowrap"
-              [class.gf-pat-away]="row.direction === -1"
-              [class.gf-pat-toward]="row.direction === 1"
+              [class.gf-pat-better]="row.direction === 1"
+              [class.gf-pat-worse]="row.direction === -1"
             >
               {{ row.change }}
               @if (row.direction === 1) {

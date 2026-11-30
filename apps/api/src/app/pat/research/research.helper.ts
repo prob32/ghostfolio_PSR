@@ -16,7 +16,7 @@ import type {
   PatResearchStatus
 } from '@ghostfolio/common/pat/research';
 
-import { ConflictException } from '@nestjs/common';
+import { BadRequestException, ConflictException } from '@nestjs/common';
 import {
   DataSource,
   Prisma,
@@ -64,6 +64,20 @@ export interface PatResearchContent {
 
 export function isValidResearchKey(key: string) {
   return typeof key === 'string' && PAT_RESEARCH_KEY_PATTERN.test(key);
+}
+
+/**
+ * Gives the key of a path, or throws a 400 if it is not one. A note, a
+ * ticket and a factor model take keys of the same form.
+ */
+export function assertResearchKey(key: string) {
+  if (!isValidResearchKey(key)) {
+    throw new BadRequestException(
+      'The key has 1 to 64 letters, digits, dots, dashes or underscores and starts with a letter or a digit'
+    );
+  }
+
+  return key;
 }
 
 /**

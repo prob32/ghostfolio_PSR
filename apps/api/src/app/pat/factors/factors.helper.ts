@@ -253,6 +253,16 @@ export function buildFactorView({
       );
     }
 
+    const unmatchedSectors = getUnmatchedSectors({ invested, payload });
+
+    if (unmatchedSectors.length > 0) {
+      notices.push(
+        `The benchmark has no weight for ${unmatchedSectors.join(', ')}, so the sector guardrails leave ${
+          unmatchedSectors.length === 1 ? 'it' : 'them'
+        } out.`
+      );
+    }
+
     if (risk && risk.view.coverage < 1) {
       notices.push(
         `The risk covers ${formatShare(risk.view.coverage)} of invested money; the rest has no covariance.`
@@ -476,6 +486,50 @@ function formatSymbols(positions: PatFactorPosition[]) {
     : symbols.join(', ');
 }
 
+/**
+ * Sectors of the holdings which the benchmark does not weigh, e.g. a name
+ * spelled another way, when a guardrail compares sectors
+ */
+function getUnmatchedSectors({
+  invested,
+  payload
+}: {
+  invested: PatFactorPosition[];
+  payload: PatFactorModelPayload;
+}) {
+  if (
+    !payload.guardrails?.some(({ metric }) => {
+      return metric === 'SECTOR_VS_BENCHMARK';
+    })
+  ) {
+    return [];
+  }
+
+  const weighed = new Set(
+    (payload.benchmark?.sectors ?? [])
+      .filter(({ weight }) => {
+        return weight > 0;
+      })
+      .map(({ name }) => {
+        return name.toLowerCase();
+      })
+  );
+
+  return [
+    ...new Set(
+      invested.flatMap(({ sectors }) => {
+        return sectors
+          .filter(({ name, weight }) => {
+            return weight > 0 && !!name && !weighed.has(name.toLowerCase());
+          })
+          .map(({ name }) => {
+            return name;
+          });
+      })
+    )
+  ].sort();
+}
+
 /** The positions of a part, or every position for TOTAL */
 function getBlockMembers(
   positions: PatFactorPosition[],
@@ -549,7 +603,7 @@ function getGuardrailView({
       const valueBySymbol = new Map<string, number>();
 
       for (const position of members) {
-        if (!isFund(position, scores)) {
+        if (isSingleName(position, scores)) {
           valueBySymbol.set(
             position.symbol,
             (valueBySymbol.get(position.symbol) ?? 0) + position.value
@@ -599,47 +653,47 @@ function getGuardrailView({
     }
     case 'SECTOR_VS_BENCHMARK': {
       const wanted = guardrail.sector?.toLowerCase();
-      const readings = (payload.benchmark?.sectors ?? [])
+      const sectorsOf = ({ sectors }: PatFactorPosition) => {
+        return sectors;
+      };
+      // Without a sector, a limit reads the sector furthest above its
+      // benchmark weight and a goal the one furthest below
+      const order = guardrail.comparison === 'AT_MOST' ? -1 : 1;
+      const [reading] = (payload.benchmark?.sectors ?? [])
         .filter(({ name, weight }) => {
           return weight > 0 && (!wanted || name.toLowerCase() === wanted);
         })
-        .map(({ name, weight }) => {
-          const { covered, share } = getBreakdownShare({
-            breakdown: ({ sectors }) => {
-              return sectors;
-            },
+        .flatMap(({ name, weight }) => {
+          const { share } = getBreakdownShare({
+            breakdown: sectorsOf,
             isMatch: (sector) => {
               return sector.name?.toLowerCase() === name.toLowerCase();
             },
             positions: members
           });
 
-          return {
-            covered,
-            name,
-            share,
-            benchmarkShare: weight,
-            ratio: share === null ? null : share / weight
-          };
+          return share === null
+            ? []
+            : [{ name, share, benchmarkShare: weight, ratio: share / weight }];
         })
         .sort((a, b) => {
-          return (
-            (b.ratio ?? -1) - (a.ratio ?? -1) || a.name.localeCompare(b.name)
-          );
+          return order * (a.ratio - b.ratio) || a.name.localeCompare(b.name);
         });
-      const [reading] = readings;
 
-      if (!reading) {
-        break;
-      }
+      view.coverage =
+        getBreakdownShare({
+          breakdown: sectorsOf,
+          isMatch: () => {
+            return true;
+          },
+          positions: members
+        }).covered / value;
 
-      view.benchmarkShare = reading.benchmarkShare;
-      view.coverage = reading.covered / value;
-      view.sector = reading.name;
-      view.value = reading.ratio;
-
-      if (reading.share !== null) {
+      if (reading) {
+        view.benchmarkShare = reading.benchmarkShare;
+        view.sector = reading.name;
         view.sectorShare = reading.share;
+        view.value = reading.ratio;
       }
 
       break;
@@ -649,10 +703,7 @@ function getGuardrailView({
         return isFund(position, scores);
       });
       const withRatio = funds.filter((position) => {
-        return (
-          scores.get(getAssetProfileIdentifier(position))?.expenseRatio !==
-          undefined
-        );
+        return getExpenseRatio(position, scores) !== undefined;
       });
       const fundsValue = sumValues(funds);
       const withRatioValue = sumValues(withRatio);
@@ -662,9 +713,7 @@ function getGuardrailView({
         withRatioValue > 0
           ? withRatio.reduce((sum, position) => {
               return (
-                sum +
-                position.value *
-                  scores.get(getAssetProfileIdentifier(position)).expenseRatio
+                sum + position.value * (getExpenseRatio(position, scores) ?? 0)
               );
             }, 0) / withRatioValue
           : null;
@@ -911,6 +960,16 @@ function pickLoadings(loadings: PatFactorLoadings): PatFactorLoadings {
   ) as PatFactorLoadings;
 }
 
+/** The expense ratio of a score; a null in the model counts as none */
+function getExpenseRatio(
+  position: PatFactorPosition,
+  scores: Map<string, PatFactorScore>
+) {
+  return (
+    scores.get(getAssetProfileIdentifier(position))?.expenseRatio ?? undefined
+  );
+}
+
 /** A fund by its profile, or by the expense ratio of its score */
 function isFund(
   position: PatFactorPosition,
@@ -918,8 +977,16 @@ function isFund(
 ) {
   return (
     FUND_ASSET_SUB_CLASSES.has(position.assetSubClass ?? '') ||
-    scores.get(getAssetProfileIdentifier(position))?.expenseRatio !== undefined
+    getExpenseRatio(position, scores) !== undefined
   );
+}
+
+/** A single name: a stock held directly, not a fund of many names */
+function isSingleName(
+  position: PatFactorPosition,
+  scores: Map<string, PatFactorScore>
+) {
+  return position.assetSubClass === 'STOCK' && !isFund(position, scores);
 }
 
 function sumValues(positions: Pick<PatFactorPosition, 'value'>[]) {

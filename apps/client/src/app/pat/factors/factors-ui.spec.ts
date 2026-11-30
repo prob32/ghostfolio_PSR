@@ -411,6 +411,32 @@ describe('getImpactRows', () => {
     ]);
   });
 
+  it('names the sector of a reading when the orders change it', () => {
+    const sector = guardrail({
+      comparison: 'AT_MOST',
+      metric: 'SECTOR_VS_BENCHMARK',
+      sector: 'Utilities',
+      target: 2,
+      value: 3
+    });
+    const [row] = getImpactRows({
+      after: {
+        ...VIEW,
+        guardrails: [{ ...sector, sector: 'Energy', value: 1.5 }]
+      },
+      before: { ...VIEW, guardrails: [sector] },
+      notices: [],
+      ticketKey: 'T-2026-001',
+      ticketRevision: 1
+    });
+
+    expect(row).toMatchObject({
+      after: '1.50x the benchmark (Energy)',
+      before: '3.00x the benchmark (Utilities)',
+      direction: 1
+    });
+  });
+
   it('adds the notices of the after view, once each', () => {
     expect(
       getImpactNotices({

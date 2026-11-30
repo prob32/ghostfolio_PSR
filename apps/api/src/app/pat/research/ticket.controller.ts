@@ -10,7 +10,6 @@ import { permissions } from '@ghostfolio/common/permissions';
 import type { RequestWithUser } from '@ghostfolio/common/types';
 
 import {
-  BadRequestException,
   Body,
   Controller,
   Get,
@@ -25,7 +24,7 @@ import { REQUEST } from '@nestjs/core';
 import { AuthGuard } from '@nestjs/passport';
 import { StatusCodes } from 'http-status-codes';
 
-import { isValidResearchKey } from './research.helper';
+import { assertResearchKey } from './research.helper';
 import {
   DecidePatTradeTicketDto,
   PatTradeTicketNoteDto,
@@ -52,7 +51,7 @@ export class PatTicketController {
   @UseGuards(AuthGuard('jwt'), HasPermissionGuard)
   public async getTicket(@Param('key') key: string) {
     return this.patTicketService.getTicket({
-      key: this.getKey(key),
+      key: assertResearchKey(key),
       userId: this.request.user.id
     });
   }
@@ -67,7 +66,7 @@ export class PatTicketController {
   ) {
     return this.patTicketService.upsertTicket({
       data,
-      key: this.getKey(key),
+      key: assertResearchKey(key),
       userId: this.request.user.id
     });
   }
@@ -83,7 +82,7 @@ export class PatTicketController {
   ) {
     return this.patTicketService.decide({
       data,
-      key: this.getKey(key),
+      key: assertResearchKey(key),
       userId: this.request.user.id
     });
   }
@@ -99,7 +98,7 @@ export class PatTicketController {
   ) {
     return this.patTicketService.markPlaced({
       data,
-      key: this.getKey(key),
+      key: assertResearchKey(key),
       userId: this.request.user.id
     });
   }
@@ -114,18 +113,8 @@ export class PatTicketController {
   ) {
     return this.patTicketService.withdraw({
       data,
-      key: this.getKey(key),
+      key: assertResearchKey(key),
       userId: this.request.user.id
     });
-  }
-
-  private getKey(key: string) {
-    if (!isValidResearchKey(key)) {
-      throw new BadRequestException(
-        'The key has 1 to 64 letters, digits, dots, dashes or underscores and starts with a letter or a digit'
-      );
-    }
-
-    return key;
   }
 }

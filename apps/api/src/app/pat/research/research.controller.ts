@@ -25,7 +25,7 @@ import { AuthGuard } from '@nestjs/passport';
 import { getReasonPhrase, StatusCodes } from 'http-status-codes';
 
 import { UpsertPatResearchNoteDto } from './research.dto';
-import { isValidResearchKey } from './research.helper';
+import { assertResearchKey } from './research.helper';
 import { PatResearchService } from './research.service';
 
 @Controller('pat/research')
@@ -46,7 +46,7 @@ export class PatResearchController {
   @HasPermission(permissions.accessAdminControl)
   @UseGuards(AuthGuard('jwt'), HasPermissionGuard)
   public async getNote(@Param('key') key: string) {
-    this.assertKey(key);
+    assertResearchKey(key);
 
     const note = await this.patResearchService.getNote({
       key,
@@ -71,7 +71,7 @@ export class PatResearchController {
     @Param('key') key: string,
     @Param('revision', ParseIntPipe) revision: number
   ) {
-    this.assertKey(key);
+    assertResearchKey(key);
 
     const noteRevision = await this.patResearchService.getNoteRevision({
       key,
@@ -97,7 +97,7 @@ export class PatResearchController {
     @Body() data: UpsertPatResearchNoteDto,
     @Param('key') key: string
   ) {
-    this.assertKey(key);
+    assertResearchKey(key);
 
     return this.patResearchService.upsertNote({
       data,
@@ -110,7 +110,7 @@ export class PatResearchController {
   @HasPermission(permissions.accessAdminControl)
   @UseGuards(AuthGuard('jwt'), HasPermissionGuard)
   public async deleteNote(@Param('key') key: string) {
-    this.assertKey(key);
+    assertResearchKey(key);
 
     const hasDeleted = await this.patResearchService.deleteNote({
       key,
@@ -125,14 +125,5 @@ export class PatResearchController {
     }
 
     return { deleted: true, key };
-  }
-
-  private assertKey(key: string) {
-    if (!isValidResearchKey(key)) {
-      throw new HttpException(
-        'The key has 1 to 64 letters, digits, dots, dashes or underscores and starts with a letter or a digit',
-        StatusCodes.BAD_REQUEST
-      );
-    }
   }
 }
