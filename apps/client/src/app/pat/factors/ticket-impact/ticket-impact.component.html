@@ -32,7 +32,10 @@
 
   <p class="small text-body-secondary">
     Better or worse says whether a guardrail moves the way your framework wants:
-    down for a limit, up for a goal.
+    down for a limit, up for a goal. Where the data of a guardrail covers part
+    of the money it measures, the table says how much; when that share moves by
+    more than a point, the two readings measure different money, so the table
+    shows no change and no verdict.
   </p>
   <div class="overflow-x-auto">
     <table class="gf-pat-impact-table w-100">
@@ -48,8 +51,22 @@
         @for (row of rows(); track row.id) {
           <tr>
             <th class="fw-normal px-1" scope="row">{{ row.label }}</th>
-            <td class="px-1 text-end text-nowrap">{{ row.before }}</td>
-            <td class="px-1 text-end text-nowrap">{{ row.after }}</td>
+            <td class="px-1 text-end text-nowrap">
+              {{ row.before }}
+              @if (row.coverageBefore) {
+                <span class="d-block gf-pat-coverage text-body-secondary">{{
+                  row.coverageBefore
+                }}</span>
+              }
+            </td>
+            <td class="px-1 text-end text-nowrap">
+              {{ row.after }}
+              @if (row.coverageAfter) {
+                <span class="d-block gf-pat-coverage text-body-secondary">{{
+                  row.coverageAfter
+                }}</span>
+              }
+            </td>
             <td
               class="px-1 text-end text-nowrap"
               [class.gf-pat-bad]="row.direction === -1"
@@ -60,6 +77,10 @@
                 <span class="d-block gf-pat-direction">✓ better</span>
               } @else if (row.direction === -1) {
                 <span class="d-block gf-pat-direction">✗ worse</span>
+              } @else if (row.withheld) {
+                <span class="d-block gf-pat-direction text-body-secondary"
+                  >no verdict</span
+                >
               }
             </td>
           </tr>

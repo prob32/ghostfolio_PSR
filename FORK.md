@@ -345,11 +345,15 @@ Example of a ticket, sent with `call-ghostfolio-api` (a dry run first):
   `LARGEST_POSITION` is the largest single stock (funds hold many names and
   are left out); `GROUP_SHARE` is a group of symbols held directly, as in
   the framework's mega-7 baseline (not through funds); `NON_US_SHARE` goes
-  by the countries of each holding; `SECTOR_VS_BENCHMARK` divides a sector's
-  share by its S&P 500 weight; when no sector is named, a limit reads the
-  sector with the largest ratio and a goal the one with the smallest, and
-  the row names that sector. A sector which the benchmark does not weigh
-  is never compared, and a notice names it. `EXPENSE_RATIO` weighs the
+  by the countries of each holding or, for a holding without them (Yahoo
+  gives none for many ETFs), by the market of its factor score: US counts
+  as US, developed ex US and emerging as outside it; a holding with neither
+  is left out, and a notice names both kinds; `SECTOR_VS_BENCHMARK`
+  divides a sector's share by its S&P 500 weight; when no sector is named,
+  a limit reads the sector with the largest ratio and a goal the one with
+  the smallest, and the row names that sector. A sector which the
+  benchmark does not weigh is never compared, and a notice names it; so is
+  a holding without sectors, which the sector guardrails leave out. `EXPENSE_RATIO` weighs the
   funds' fees by value.
 
 The ticket dialog of the Research tab shows the same leans and guardrails
@@ -364,7 +368,11 @@ the after view (e.g. a bought fund without a factor score), show below the
 table. Each guardrail row names what it measured on each side, e.g. the
 sector which a limit reads, as the orders can change it. For a guardrail,
 better or worse is the direction the framework wants: down for a limit, up
-for a goal.
+for a goal. Where a guardrail's data covers under 99.5% of the money it
+measures on either side, e.g. a bought fund without sectors, the row shows
+the coverage before and after. When the coverage moves by more than a
+point, the two readings measure different money, so the row shows no
+change and "no verdict", and a notice gives both shares.
 
 How it is worked out: Ghostfolio has too little price history for a factor
 regression, so Claude runs the regressions on the desktop once a month and

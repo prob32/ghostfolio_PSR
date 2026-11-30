@@ -443,6 +443,80 @@ describe('getImpactRows', () => {
     });
   });
 
+  describe('coverage of a guardrail', () => {
+    const nonUs = guardrail({
+      comparison: 'AT_LEAST',
+      metric: 'NON_US_SHARE',
+      target: 0.1,
+      value: 0.04
+    });
+    const impactOf = (after: Partial<PatGuardrailView>) => {
+      return {
+        after: { ...VIEW, guardrails: [{ ...nonUs, ...after }] },
+        before: { ...VIEW, guardrails: [nonUs] },
+        notices: [],
+        ticketKey: 'T-2026-001',
+        ticketRevision: 1
+      };
+    };
+
+    it('shows the coverage of both sides when one covers less', () => {
+      expect(
+        getImpactRows(impactOf({ coverage: 0.996, value: 0.05 }))[0]
+      ).toMatchObject({ coverageAfter: null, coverageBefore: null });
+      expect(
+        getImpactRows(impactOf({ coverage: 0.992, value: 0.05 }))[0]
+      ).toMatchObject({
+        coverageAfter: 'covers 99%',
+        coverageBefore: 'covers 100%',
+        // A shift under a point still compares like with like
+        direction: 1,
+        withheld: false
+      });
+    });
+
+    it('calls no change better or worse when the coverage moves', () => {
+      // e.g. the bought funds have no countries
+      const impact = impactOf({ coverage: 0.6, value: 0.001 });
+
+      expect(getImpactRows(impact)[0]).toMatchObject({
+        // The two readings measure different money, so no change is shown
+        change: '–',
+        coverageAfter: 'covers 60%',
+        coverageBefore: 'covers 100%',
+        direction: null,
+        withheld: true
+      });
+      expect(getImpactNotices(impact)).toEqual([
+        'NON_US_SHARE: its data covers 100% of the money it measures now and 60% after, so the table shows no change and does not call it better or worse.'
+      ]);
+    });
+
+    it('withholds nothing when no side has a coverage', () => {
+      const fee = guardrail({
+        comparison: 'AT_MOST',
+        coverage: null,
+        metric: 'EXPENSE_RATIO',
+        target: 0.0025,
+        value: null
+      });
+
+      expect(
+        getImpactRows({
+          after: { ...VIEW, guardrails: [{ ...fee, value: 0.002 }] },
+          before: { ...VIEW, guardrails: [fee] },
+          notices: [],
+          ticketKey: 'T-2026-001',
+          ticketRevision: 1
+        })[0]
+      ).toMatchObject({
+        coverageAfter: null,
+        coverageBefore: null,
+        withheld: false
+      });
+    });
+  });
+
   it('adds the notices of the after view, once each', () => {
     expect(
       getImpactNotices({

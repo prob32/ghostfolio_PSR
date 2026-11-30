@@ -39,7 +39,8 @@ export const PAT_FACTOR_BLOCKS = [
  * - GROUP_SHARE: the symbols of the guardrail together, held directly (not
  *   through funds, as in the baseline of the framework)
  * - NON_US_SHARE: the countries other than the United States, by the
- *   countries of each holding
+ *   countries of each holding or, without them, by the market of its factor
+ *   score (developed ex US and emerging count as outside the US)
  * - SECTOR_VS_BENCHMARK: the share of a sector, divided by its share of the
  *   benchmark (e.g. 0.5 is half the weight of the S&P 500); without a sector,
  *   the sector with the largest ratio
