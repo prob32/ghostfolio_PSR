@@ -4,6 +4,7 @@
  */
 import { differenceInCalendarDays } from 'date-fns';
 
+import { parseLegs } from '../research/ticket.helper';
 import type {
   ClassifiedTransaction,
   DividendPerShare,
@@ -578,31 +579,106 @@ export function getHoldingAdjustments({
   return adjustments.sort((a, b) => a.symbol.localeCompare(b.symbol));
 }
 
+/** An adjustment which sells every share of its symbol */
+export function isFullSale({
+  targetQuantity,
+  type
+}: Pick<HoldingAdjustment, 'targetQuantity' | 'type'>) {
+  return type === 'SELL' && targetQuantity <= QUANTITY_TOLERANCE;
+}
+
 /**
  * Guards against a sync which would empty the portfolio because SimpleFIN
- * returned an incomplete set of holdings for a day: half or more of the
- * held symbols sold in full is treated as bad data, not as trades.
+ * returned an incomplete set of holdings for a day: most (more than half) of
+ * the held symbols sold in full is treated as bad data, not as trades.
+ *
+ * A symbol which a placed trade ticket sells in full (ticketSaleSymbols) is a
+ * trade Pat made, so it counts neither as held nor as sold: the test then
+ * asks whether most of the other held symbols vanished, and also flags the
+ * only other symbol vanishing.
  */
 export function isSuspiciousLiquidation({
   adjustments,
-  currentQuantities
+  currentQuantities,
+  ticketSaleSymbols = new Set()
 }: {
   adjustments: HoldingAdjustment[];
   currentQuantities: Record<string, number>;
+  ticketSaleSymbols?: ReadonlySet<string>;
 }) {
-  const heldSymbols = Object.values(currentQuantities).filter((quantity) => {
-    return quantity > QUANTITY_TOLERANCE;
-  }).length;
+  const heldSymbols = Object.keys(currentQuantities).filter((symbol) => {
+    return currentQuantities[symbol] > QUANTITY_TOLERANCE;
+  });
 
-  if (heldSymbols < 2) {
+  if (heldSymbols.length < 2) {
     return false;
   }
 
-  const fullSales = adjustments.filter(({ targetQuantity, type }) => {
-    return type === 'SELL' && targetQuantity <= QUANTITY_TOLERANCE;
-  }).length;
+  const heldSymbolsWithoutTicket = heldSymbols.filter((symbol) => {
+    return !ticketSaleSymbols.has(symbol);
+  });
 
-  return fullSales / heldSymbols >= 0.5;
+  if (heldSymbolsWithoutTicket.length === 0) {
+    return false;
+  }
+
+  const fullSales = adjustments.filter((adjustment) => {
+    return isFullSale(adjustment) && !ticketSaleSymbols.has(adjustment.symbol);
+  });
+
+  return fullSales.length / heldSymbolsWithoutTicket.length > 0.5;
+}
+
+/**
+ * Gives the symbols which a trade ticket sells in full in the account: the
+ * SELL legs of ALL shares (or a FRACTION of 1) of the YAHOO data source, the
+ * only one the sync books, of the tickets which Pat placed on or after
+ * notBefore. An approved ticket does not count, as its orders may not be in
+ * yet: Pat marks a ticket as placed once they are.
+ */
+export function getTicketSaleSymbols({
+  accountId,
+  notBefore,
+  tickets
+}: {
+  accountId: string;
+  notBefore: Date;
+  tickets: {
+    legs: unknown;
+    placedAt: Date | null;
+    status: string;
+  }[];
+}) {
+  const symbols = new Set<string>();
+
+  for (const { legs, placedAt, status } of tickets) {
+    if (status !== 'PLACED' || !placedAt || placedAt < notBefore) {
+      continue;
+    }
+
+    for (const {
+      accountId: legAccountId,
+      action,
+      dataSource,
+      sizing,
+      symbol
+    } of parseLegs(legs)) {
+      const isAllShares =
+        sizing.type === 'ALL' ||
+        (sizing.type === 'FRACTION' && sizing.value >= 1);
+
+      if (
+        legAccountId === accountId &&
+        action === 'SELL' &&
+        dataSource === 'YAHOO' &&
+        isAllShares
+      ) {
+        symbols.add(symbol);
+      }
+    }
+  }
+
+  return symbols;
 }
 
 /**

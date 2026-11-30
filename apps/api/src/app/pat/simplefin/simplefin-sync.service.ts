@@ -76,8 +76,10 @@ import {
   getHoldingAdjustments,
   getImpliedUnitPrice,
   getSecurityNames,
+  getTicketSaleSymbols,
   isAccountIncluded,
   isDividendPayment,
+  isFullSale,
   isSuspiciousLiquidation,
   maskDigits,
   parseNumber,
@@ -146,6 +148,11 @@ export interface SimplefinAccountSummary {
   dividendsWaiting: number;
   /** Why the account could not be synced, every digit masked */
   error?: string;
+  /**
+   * Symbols sold in full which a trade ticket that Pat placed sells in full,
+   * hence left out of the test for a suspicious liquidation
+   */
+  fullSalesByTicket: number;
   holdingsProvided: boolean;
   holdingsReported: number;
   holdingsUnusable: number;
@@ -188,6 +195,7 @@ function getEmptyAccountSummary(): SimplefinAccountSummary {
     creditsUnexplained: 0,
     dividends: 0,
     dividendsWaiting: 0,
+    fullSalesByTicket: 0,
     holdingsProvided: false,
     holdingsReported: 0,
     holdingsUnusable: 0,
@@ -577,7 +585,29 @@ export class SimplefinSyncService implements OnApplicationBootstrap {
         ignoredSymbols: unusableSymbols
       });
 
-      if (isSuspiciousLiquidation({ adjustments, currentQuantities })) {
+      // A sale in full which Pat placed with a trade ticket is a trade, e.g.
+      // a switch of funds which sells most of an account
+      const ticketSaleSymbols = accountId
+        ? await this.findTicketSaleSymbols({
+            accountId,
+            balanceDate,
+            userId: user.id
+          })
+        : new Set<string>();
+
+      summary.fullSalesByTicket = adjustments.filter((adjustment) => {
+        return (
+          isFullSale(adjustment) && ticketSaleSymbols.has(adjustment.symbol)
+        );
+      }).length;
+
+      if (
+        isSuspiciousLiquidation({
+          adjustments,
+          currentQuantities,
+          ticketSaleSymbols
+        })
+      ) {
         summary.suspiciousLiquidation = true;
         isAccountHeldBack = true;
         adjustments = [];
@@ -1098,6 +1128,35 @@ export class SimplefinSyncService implements OnApplicationBootstrap {
         adjustment.unitPrice = marketPrice;
       }
     }
+  }
+
+  /**
+   * Symbols which a trade ticket sells in full in the Ghostfolio account, of
+   * the tickets which Pat marked as placed since TRADE_MATCH_WINDOW_IN_DAYS
+   * before the day of the balance, the days in which a trade of the sync can
+   * lie. A ticket marked as placed after the balance counts too, so that a
+   * balance which lags behind does not hold back the account.
+   */
+  private async findTicketSaleSymbols({
+    accountId,
+    balanceDate,
+    userId
+  }: {
+    accountId: string;
+    balanceDate: Date;
+    userId: string;
+  }) {
+    const notBefore = subDays(
+      startOfDay(balanceDate),
+      TRADE_MATCH_WINDOW_IN_DAYS
+    );
+
+    const tickets = await this.prismaService.patTradeTicket.findMany({
+      select: { legs: true, placedAt: true, status: true },
+      where: { placedAt: { gte: notBefore }, status: 'PLACED', userId }
+    });
+
+    return getTicketSaleSymbols({ accountId, notBefore, tickets });
   }
 
   /**

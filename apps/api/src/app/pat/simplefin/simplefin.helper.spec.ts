@@ -7,6 +7,7 @@ import {
   getHoldingAdjustments,
   getImpliedUnitPrice,
   getSecurityNames,
+  getTicketSaleSymbols,
   isAccountIncluded,
   isDividendPayment,
   isSuspiciousLiquidation,
@@ -576,21 +577,193 @@ describe('SimpleFIN helper', () => {
       ).toBe(false);
     });
 
-    it('flags half of the portfolio sold in full', () => {
-      const currentQuantities = { A: 1, B: 1, C: 1, D: 1 };
-
-      expect(
-        isSuspiciousLiquidation({
-          currentQuantities,
-          adjustments: getHoldingAdjustments({
+    it('lets half of the portfolio go, as only most of it is suspicious', () => {
+      for (const [currentQuantities, holdings] of [
+        [
+          { A: 1, B: 1, C: 1, D: 1 },
+          [
+            { shares: 1, symbol: 'A' },
+            { shares: 1, symbol: 'B' }
+          ]
+        ],
+        [{ A: 1, B: 1 }, [{ shares: 1, symbol: 'A' }]]
+      ] as const) {
+        expect(
+          isSuspiciousLiquidation({
             currentQuantities,
-            holdings: [
-              { shares: 1, symbol: 'A' },
-              { shares: 1, symbol: 'B' }
-            ]
+            adjustments: getHoldingAdjustments({
+              currentQuantities,
+              holdings: [...holdings]
+            })
           })
+        ).toBe(false);
+      }
+    });
+
+    describe('with the sales of a trade ticket', () => {
+      // An account sells 6 of its 10 symbols in full and buys 3 others
+      const sold = ['A', 'B', 'C', 'D', 'E', 'F'];
+      const kept = ['G', 'H', 'I', 'J'];
+      const currentQuantities = Object.fromEntries(
+        [...sold, ...kept].map((symbol) => {
+          return [symbol, 10];
         })
-      ).toBe(true);
+      );
+
+      it('flags the sale without a ticket', () => {
+        expect(
+          isSuspiciousLiquidation({
+            currentQuantities,
+            adjustments: getHoldingAdjustments({
+              currentQuantities,
+              holdings: [...kept, 'K', 'L', 'M'].map((symbol) => {
+                return { shares: 10, symbol };
+              })
+            })
+          })
+        ).toBe(true);
+      });
+
+      it('lets the full sales of the ticket go', () => {
+        expect(
+          isSuspiciousLiquidation({
+            currentQuantities,
+            adjustments: getHoldingAdjustments({
+              currentQuantities,
+              holdings: [...kept, 'K', 'L', 'M'].map((symbol) => {
+                return { shares: 10, symbol };
+              })
+            }),
+            ticketSaleSymbols: new Set(sold)
+          })
+        ).toBe(false);
+      });
+
+      it('still flags most of the other symbols vanishing', () => {
+        for (const holdings of [[], [{ shares: 10, symbol: 'G' }]]) {
+          expect(
+            isSuspiciousLiquidation({
+              currentQuantities,
+              adjustments: getHoldingAdjustments({
+                currentQuantities,
+                holdings
+              }),
+              ticketSaleSymbols: new Set(sold)
+            })
+          ).toBe(true);
+        }
+      });
+
+      it('flags the only other symbol vanishing', () => {
+        const quantities = { A: 1, B: 1, C: 1 };
+
+        expect(
+          isSuspiciousLiquidation({
+            adjustments: getHoldingAdjustments({
+              currentQuantities: quantities,
+              holdings: []
+            }),
+            currentQuantities: quantities,
+            ticketSaleSymbols: new Set(['A', 'B'])
+          })
+        ).toBe(true);
+
+        expect(
+          isSuspiciousLiquidation({
+            adjustments: getHoldingAdjustments({
+              currentQuantities: quantities,
+              holdings: []
+            }),
+            currentQuantities: quantities,
+            ticketSaleSymbols: new Set(['A', 'B', 'C'])
+          })
+        ).toBe(false);
+      });
+    });
+  });
+
+  describe('getTicketSaleSymbols', () => {
+    const notBefore = new Date('2023-11-04T00:00:00Z');
+
+    const leg = (overrides: Record<string, unknown> = {}) => {
+      return {
+        accountId: 'own',
+        action: 'SELL',
+        dataSource: 'YAHOO',
+        orderType: 'LIMIT',
+        sizing: { type: 'ALL' },
+        symbol: 'A',
+        timeInForce: 'DAY',
+        ...overrides
+      };
+    };
+
+    const ticket = (overrides: Record<string, unknown> = {}) => {
+      return {
+        legs: [leg()],
+        placedAt: new Date('2023-11-13T16:00:00Z'),
+        status: 'PLACED',
+        ...overrides
+      };
+    };
+
+    it('gives the symbols which placed tickets sell in full in the account', () => {
+      expect(
+        getTicketSaleSymbols({
+          notBefore,
+          accountId: 'own',
+          tickets: [
+            ticket({
+              legs: [
+                leg(),
+                leg({ sizing: { type: 'FRACTION', value: 1 }, symbol: 'B' }),
+                leg({ action: 'BUY', symbol: 'K' }),
+                leg({ accountId: 'other', symbol: 'Z' }),
+                leg({ dataSource: 'MANUAL', symbol: 'HOUSE' }),
+                { symbol: 'BROKEN' }
+              ]
+            }),
+            ticket({ legs: [leg({ symbol: 'C' })], placedAt: notBefore })
+          ]
+        })
+      ).toEqual(new Set(['A', 'B', 'C']));
+    });
+
+    it('skips the legs which sell only part of a position', () => {
+      expect(
+        getTicketSaleSymbols({
+          notBefore,
+          accountId: 'own',
+          tickets: [
+            ticket({
+              legs: [
+                leg({ sizing: { type: 'FRACTION', value: 0.5 }, symbol: 'B' }),
+                leg({ sizing: { type: 'SHARES', value: 3 }, symbol: 'C' }),
+                leg({ sizing: { type: 'AMOUNT', value: 100 }, symbol: 'D' })
+              ]
+            })
+          ]
+        }).size
+      ).toBe(0);
+    });
+
+    it('skips tickets which are not placed, or placed before the window', () => {
+      for (const overrides of [
+        { placedAt: null, status: 'APPROVED' },
+        { status: 'PROPOSED' },
+        { status: 'REJECTED' },
+        { status: 'WITHDRAWN' },
+        { placedAt: null },
+        { placedAt: new Date(notBefore.getTime() - 1) }
+      ]) {
+        expect(
+          getTicketSaleSymbols({
+            notBefore,
+            accountId: 'own',
+            tickets: [ticket(overrides)]
+          }).size
+        ).toBe(0);
+      }
     });
   });
 

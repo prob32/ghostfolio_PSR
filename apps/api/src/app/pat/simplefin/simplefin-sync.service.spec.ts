@@ -82,6 +82,9 @@ function createService({
         return Promise.resolve({ id: 'run', ...data });
       })
     },
+    patTradeTicket: {
+      findMany: jest.fn().mockResolvedValue([])
+    },
     platform: {}
   };
 
@@ -125,13 +128,18 @@ async function syncAccountLive({
   currentQuantities,
   dividendsPerShare = [],
   firstActivityDates = {},
-  holdings
+  holdings,
+  marketPrice,
+  tickets = []
 }: {
   credits?: { amount: number; id: string; postedAt: Date; symbol: string }[];
   currentQuantities: Record<string, number>;
   dividendsPerShare?: { date: Date; dividendPerShare: number }[];
   firstActivityDates?: Record<string, Date>;
   holdings?: unknown[];
+  /** Quote which prices the adjustments without a price */
+  marketPrice?: number;
+  tickets?: unknown[];
 }) {
   const { accountBalanceService, prismaService, service } = createService();
 
@@ -140,6 +148,7 @@ async function syncAccountLive({
       return Promise.resolve(where.type === 'SECURITY_CREDIT' ? credits : []);
     }
   );
+  prismaService.patTradeTicket.findMany.mockResolvedValue(tickets);
   jest
     .spyOn(service as any, 'getDividendsPerShare')
     .mockResolvedValue(dividendsPerShare);
@@ -157,7 +166,15 @@ async function syncAccountLive({
   jest
     .spyOn(service as any, 'stageTransactions')
     .mockResolvedValue({ transactionsByType: {}, transactionsNew: 0 });
-  jest.spyOn(service as any, 'addMissingPrices').mockResolvedValue(undefined);
+  jest
+    .spyOn(service as any, 'addMissingPrices')
+    .mockImplementation((adjustments: { unitPrice?: number }[]) => {
+      for (const adjustment of adjustments) {
+        adjustment.unitPrice ??= marketPrice;
+      }
+
+      return Promise.resolve();
+    });
   jest.spyOn(service as any, 'findMatchingTrade').mockResolvedValue(undefined);
   jest
     .spyOn(service as any, 'importActivities')
@@ -364,7 +381,7 @@ describe('SimplefinSyncService', () => {
 
   it('holds back the cash of a suspicious liquidation', async () => {
     const { accountBalanceService, summary } = await syncAccountLive({
-      currentQuantities: { VTI: 4, VXUS: 5 },
+      currentQuantities: { BND: 3, VTI: 4, VXUS: 5 },
       holdings: [{ market_value: '400', shares: '4', symbol: 'VTI' }]
     });
 
@@ -373,6 +390,123 @@ describe('SimplefinSyncService', () => {
     expect(
       accountBalanceService.createOrUpdateAccountBalance
     ).not.toHaveBeenCalled();
+  });
+
+  describe('with a trade ticket which sells most of the account', () => {
+    // 6 of the 10 symbols of the account are sold in full and 3 others
+    // are bought
+    const sold = ['A', 'B', 'C', 'D', 'E', 'F'];
+    const kept = ['G', 'H', 'I', 'J'];
+    const bought = ['K', 'L', 'M'];
+
+    const currentQuantities = Object.fromEntries(
+      [...sold, ...kept].map((symbol) => {
+        return [symbol, 10];
+      })
+    );
+
+    const holding = (symbol: string) => {
+      return { cost_basis: '50', market_value: '10', shares: '10', symbol };
+    };
+
+    const ticket = (overrides: Record<string, unknown> = {}) => {
+      return {
+        legs: sold.map((symbol) => {
+          return {
+            symbol,
+            accountId: 'account',
+            action: 'SELL',
+            dataSource: 'YAHOO',
+            orderType: 'LIMIT',
+            sizing: { type: 'ALL' },
+            timeInForce: 'DAY'
+          };
+        }),
+        placedAt: balanceDate,
+        status: 'PLACED',
+        ...overrides
+      };
+    };
+
+    it('books the trades once Pat placed the ticket', async () => {
+      const { accountBalanceService, activities, prismaService, summary } =
+        await syncAccountLive({
+          currentQuantities,
+          holdings: [...kept, ...bought].map(holding),
+          marketPrice: 1,
+          tickets: [ticket()]
+        });
+
+      // Tickets marked as placed since 10 days before the day of the balance
+      expect(prismaService.patTradeTicket.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: {
+            placedAt: { gte: new Date('2023-11-04T00:00:00Z') },
+            status: 'PLACED',
+            userId: 'user'
+          }
+        })
+      );
+      expect(summary.suspiciousLiquidation).toBe(false);
+      expect(summary.cashHeldBack).toBe(false);
+      expect(summary.fullSalesByTicket).toBe(6);
+      expect(
+        accountBalanceService.createOrUpdateAccountBalance
+      ).toHaveBeenCalledWith(expect.objectContaining({ balance: 930 }));
+
+      const symbolsOf = (type: string) => {
+        return activities
+          .filter((activity) => {
+            return activity.type === type;
+          })
+          .map(({ symbol }) => {
+            return symbol;
+          })
+          .sort();
+      };
+
+      expect(symbolsOf('SELL')).toEqual(sold);
+      expect(symbolsOf('BUY')).toEqual(bought);
+
+      // A new position starts from its cost basis per share
+      expect(
+        activities.find(({ symbol }) => {
+          return symbol === 'K';
+        })
+      ).toEqual(expect.objectContaining({ quantity: 10, unitPrice: 5 }));
+    });
+
+    it('holds back the account while the ticket is only approved', async () => {
+      const { accountBalanceService, activities, summary } =
+        await syncAccountLive({
+          currentQuantities,
+          holdings: [...kept, ...bought].map(holding),
+          marketPrice: 1,
+          tickets: [ticket({ placedAt: null, status: 'APPROVED' })]
+        });
+
+      expect(summary.suspiciousLiquidation).toBe(true);
+      expect(summary.cashHeldBack).toBe(true);
+      expect(summary.fullSalesByTicket).toBe(0);
+      expect(activities).toEqual([]);
+      expect(
+        accountBalanceService.createOrUpdateAccountBalance
+      ).not.toHaveBeenCalled();
+    });
+
+    it('still holds back a day on which most of the other holdings are missing', async () => {
+      const { activities, summary } = await syncAccountLive({
+        currentQuantities,
+        holdings: ['G', ...bought].map(holding),
+        marketPrice: 1,
+        tickets: [ticket()]
+      });
+
+      expect(summary.suspiciousLiquidation).toBe(true);
+      expect(summary.cashHeldBack).toBe(true);
+      expect(summary.fullSalesByTicket).toBe(6);
+      expect(activities).toEqual([]);
+    });
   });
 
   it('writes the cash of an account which holds nothing yet', async () => {
