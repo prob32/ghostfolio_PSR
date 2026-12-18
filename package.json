@@ -223,6 +223,11 @@
     "webpack": "5.105.2",
     "webpack-cli": "7.1.0"
   },
+  "overrides": {
+    "@angular/build": {
+      "vite": "8.1.7"
+    }
+  },
   "engines": {
     "node": ">=22.23.5"
   }
